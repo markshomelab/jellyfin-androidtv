@@ -662,6 +662,8 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
                 break;
             default:
                 mAdapter = new ItemRowAdapter(requireContext(), mRowDef.getQuery(), chunkSize, mRowDef.getPreferParentThumb(), mRowDef.isStaticHeight(), mCardPresenter, null);
+                // Library grids shuffle once on the device when sorted by Random, so paging has no repeats or gaps
+                mAdapter.setStableRandomOrder(true);
                 break;
         }
         mDirty = false;

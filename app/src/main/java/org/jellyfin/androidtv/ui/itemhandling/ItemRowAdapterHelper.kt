@@ -565,6 +565,11 @@ fun ItemRowAdapter.retrieveItems(
 	startIndex: Int,
 	batchSize: Int
 ) {
+	if (getStableRandomOrder() && query.sortBy?.contains(ItemSortBy.RANDOM) == true) {
+		retrieveItemsInStableRandomOrder(api, query, startIndex, batchSize)
+		return
+	}
+
 	ProcessLifecycleOwner.get().lifecycleScope.launch {
 		runCatching {
 			val response = withContext(Dispatchers.IO) {
@@ -579,6 +584,87 @@ fun ItemRowAdapter.retrieveItems(
 			totalItems = response.totalRecordCount
 			setItems(
 				items = response.items,
+				transform = { item, _ ->
+					BaseItemDtoBaseRowItem(
+						item,
+						preferParentThumb,
+						isStaticHeight,
+					)
+				},
+			)
+
+			if (itemsLoaded == 0) removeRow()
+		}.fold(
+			onSuccess = { notifyRetrieveFinished() },
+			onFailure = { error -> notifyRetrieveFinished(error as? Exception) }
+		)
+	}
+}
+
+/**
+ * Random order without repeats or gaps.
+ *
+ * The server reshuffles ItemSortBy.RANDOM on every request, so paging through a random sort
+ * with startIndex/limit returns overlapping batches. Instead, fetch the IDs of every item
+ * matching the query once (no extra fields, images or user data), shuffle them on the device,
+ * and then load each batch by ID in that fixed order.
+ *
+ * The shuffled order is kept until the query itself changes (sort, filters, letter), so
+ * returning to the grid after opening an item does not reshuffle it.
+ */
+private fun ItemRowAdapter.retrieveItemsInStableRandomOrder(
+	api: ApiClient,
+	query: GetItemsRequest,
+	startIndex: Int,
+	batchSize: Int
+) {
+	ProcessLifecycleOwner.get().lifecycleScope.launch {
+		runCatching {
+			val orderQuery = query.copy(startIndex = null, limit = null)
+			var ids = getRandomOrderIds()
+			if (ids == null || getRandomOrderQuery() != orderQuery) {
+				ids = withContext(Dispatchers.IO) {
+					api.itemsApi.getItems(
+						orderQuery.copy(
+							sortBy = setOf(ItemSortBy.SORT_NAME),
+							sortOrder = null,
+							fields = null,
+							enableImages = false,
+							enableUserData = false,
+							enableTotalRecordCount = false,
+						)
+					).content.items.map { it.id }
+				}.shuffled()
+				setRandomOrderIds(ids)
+				setRandomOrderQuery(orderQuery)
+			}
+
+			val pageIds = ids.drop(startIndex).take(batchSize)
+			val pageItems = if (pageIds.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
+				val response = api.itemsApi.getItems(
+					GetItemsRequest(
+						ids = pageIds,
+						fields = query.fields,
+						enableImageTypes = query.enableImageTypes,
+						imageTypeLimit = query.imageTypeLimit,
+					)
+				).content
+				// The server does not promise to return items in the order of the ids parameter
+				val byId = response.items.associateBy { it.id }
+				pageIds.mapNotNull { byId[it] }
+			}
+
+			// Drop IDs of items that disappeared since the list was fetched, so later batches stay aligned
+			if (pageItems.size < pageIds.size) {
+				val found = pageItems.mapTo(HashSet()) { it.id }
+				val missing = pageIds.filterNot { it in found }.toSet()
+				ids = ids.filterNot { it in missing }
+				setRandomOrderIds(ids)
+			}
+
+			totalItems = ids.size
+			setItems(
+				items = pageItems,
 				transform = { item, _ ->
 					BaseItemDtoBaseRowItem(
 						item,
