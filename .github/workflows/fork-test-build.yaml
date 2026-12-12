@@ -1,0 +1,44 @@
+# Fork-only: builds a debug APK of feature branches and publishes it as the
+# "test-build" pre-release so it can be downloaded straight onto a TV.
+# Remove this file before opening a pull request to upstream.
+name: Fork / Test build
+
+on:
+  push:
+    branches:
+      - feature/**
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build test APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version-file: .tools-versions
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@9de80aa3c95575db3e2f0b073e31fbed0151b9b6 # v6.5.0
+      - name: Assemble debug APK
+        run: ./gradlew assembleDebug
+      - name: Rename APK
+        run: |
+          mkdir -p out
+          cp "$(find app/build/outputs/apk/debug -name '*.apk' | head -n1)" out/jellyfin-random-test.apk
+      - name: Publish test-build pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete test-build --yes --cleanup-tag || true
+          gh release create test-build out/jellyfin-random-test.apk \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "Test build (${GITHUB_REF_NAME})" \
+            --notes "Debug build of ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Installs alongside the official app as 'Jellyfin Debug'."
