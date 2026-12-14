@@ -131,6 +131,14 @@ object Destinations {
 		putBoolean(PhotoPlayerFragment.ARGUMENT_AUTO_PLAY, autoPlay)
 	}
 
+	fun photoPlayerRecursiveShuffle(
+		parentId: UUID,
+		count: Int,
+	) = fragmentDestination<PhotoPlayerFragment> {
+		putString(PhotoPlayerFragment.ARGUMENT_SHUFFLE_PARENT_ID, parentId.toString())
+		putInt(PhotoPlayerFragment.ARGUMENT_SHUFFLE_COUNT, count)
+	}
+
 	fun videoPlayer(position: Int?) = fragmentDestination<CustomPlaybackOverlayFragment> {
 		putInt("Position", position ?: 0)
 	}

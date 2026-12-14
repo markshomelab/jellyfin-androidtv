@@ -19,6 +19,8 @@ class PhotoPlayerFragment : Fragment() {
 		const val ARGUMENT_ALBUM_SORT_BY = "album_sort_by"
 		const val ARGUMENT_ALBUM_SORT_ORDER = "album_sort_order"
 		const val ARGUMENT_AUTO_PLAY = "auto_play"
+		const val ARGUMENT_SHUFFLE_PARENT_ID = "shuffle_parent_id"
+		const val ARGUMENT_SHUFFLE_COUNT = "shuffle_count"
 	}
 
 	private val viewModel by viewModel<PhotoPlayerViewModel>()
@@ -28,6 +30,13 @@ class PhotoPlayerFragment : Fragment() {
 
 		// Load requested item in viewmodel
 		lifecycleScope.launch {
+			val shuffleParentId = arguments?.getString(ARGUMENT_SHUFFLE_PARENT_ID)?.toUUIDOrNull()
+			if (shuffleParentId != null) {
+				viewModel.loadRecursiveShuffle(shuffleParentId, arguments?.getInt(ARGUMENT_SHUFFLE_COUNT) ?: 0)
+				viewModel.startPresentation()
+				return@launch
+			}
+
 			val itemId = requireNotNull(arguments?.getString(ARGUMENT_ITEM_ID)?.toUUIDOrNull())
 			val albumSortBy = arguments?.getString(ARGUMENT_ALBUM_SORT_BY)?.let {
 				ItemSortBy.Companion.fromNameOrNull(it)

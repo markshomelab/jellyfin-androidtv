@@ -713,6 +713,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
     }
 
     private ImageButton mSortButton;
+    private ImageButton mShuffleButton;
     private ImageButton mSettingsButton;
     private ImageButton mUnwatchedButton;
     private ImageButton mFavoriteButton;
@@ -762,6 +763,20 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
         mSortButton.setContentDescription(getString(R.string.lbl_sort_by));
 
         binding.toolBar.addView(mSortButton);
+
+        // Plays everything in this folder and all of its subfolders in shuffled order
+        mShuffleButton = new ImageButton(requireContext(), null, 0, R.style.Button_Icon);
+        mShuffleButton.setImageResource(R.drawable.ic_shuffle);
+        mShuffleButton.setMaxHeight(size);
+        mShuffleButton.setAdjustViewBounds(true);
+        mShuffleButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                RecursiveShuffleKt.startRecursiveShuffle(BrowseGridFragment.this, mFolder.getId());
+            }
+        });
+        mShuffleButton.setContentDescription(getString(R.string.lbl_recursive_shuffle));
+        binding.toolBar.addView(mShuffleButton);
 
         if (mRowDef.getQueryType() == QueryType.Items) {
             mUnwatchedButton = new ImageButton(requireContext(), null, 0, R.style.Button_Icon);

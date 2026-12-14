@@ -26,8 +26,9 @@ class PhotoPlayerViewModel(
 	private val api: ApiClient,
 	private val userPreferences: UserPreferences,
 ) : ViewModel() {
-	private var album: List<BaseItemDto> = emptyList()
+	private var album: PhotoAlbum = ListPhotoAlbum(emptyList())
 	private var albumIndex = -1
+	private var navigationJob: Job? = null
 
 	private val _currentItem = MutableStateFlow<BaseItemDto?>(null)
 	val currentItem = _currentItem.asStateFlow()
@@ -51,38 +52,71 @@ class PhotoPlayerViewModel(
 				sortOrder = listOf(sortOrder),
 			).content
 		}
-		album = albumResponse.items
-		albumIndex = album.indexOfFirst { it.id == id }
+		album = ListPhotoAlbum(albumResponse.items)
+		albumIndex = albumResponse.items.indexOfFirst { it.id == id }
 
 		// In some rare cases the album of the image might be empty when the
 		// files are considered invalid by the server
-		if (album.isEmpty()) {
-			album = listOf(itemResponse)
+		if (album.size == 0) {
+			album = ListPhotoAlbum(listOf(itemResponse))
 			albumIndex = 0
 		}
 	}
 
+	/**
+	 * Load every photo in [parentId] and its subfolders, shuffled. [count] is the number of
+	 * photos the caller found there.
+	 */
+	suspend fun loadRecursiveShuffle(parentId: UUID, count: Int) {
+		val shuffledAlbum = RecursiveShufflePhotoAlbum(api, parentId, count, viewModelScope)
+		album = shuffledAlbum
+		albumIndex = 0
+		_currentItem.value = firstAvailable(0, 1)
+		shuffledAlbum.prefetch(1)
+	}
+
+	/**
+	 * Find the first photo that still exists, starting at [start] and moving by [step]. Updates
+	 * [albumIndex] to its position.
+	 */
+	private suspend fun firstAvailable(start: Int, step: Int): BaseItemDto? {
+		val size = album.size
+		var index = start
+		repeat(minOf(size, 10)) {
+			val item = album.get(index)
+			if (item != null) {
+				albumIndex = index
+				return item
+			}
+			index = Math.floorMod(index + step, size)
+		}
+		return null
+	}
+
 	// Album actions
 
-	fun showNext() {
-		if (album.isEmpty()) return
+	private suspend fun move(step: Int) {
+		val size = album.size
+		if (size == 0) return
 
-		albumIndex++
-		if (albumIndex == album.size) albumIndex = 0
+		val item = runCatching { firstAvailable(Math.floorMod(albumIndex + step, size), step) }.getOrNull()
+		if (item != null) _currentItem.value = item
 
-		_currentItem.value = album[albumIndex]
-		restartPresentation()
+		// Get the photo after this one ready while this one is on screen
+		album.prefetch(Math.floorMod(albumIndex + step, size))
 	}
 
-	fun showPrevious() {
-		if (album.isEmpty()) return
-
-		albumIndex--
-		if (albumIndex == -1) albumIndex = album.size - 1
-
-		_currentItem.value = album[albumIndex]
-		restartPresentation()
+	private fun navigate(step: Int) {
+		navigationJob?.cancel()
+		navigationJob = viewModelScope.launch {
+			move(step)
+			restartPresentation()
+		}
 	}
+
+	fun showNext() = navigate(1)
+
+	fun showPrevious() = navigate(-1)
 
 	// Presentation
 
@@ -90,12 +124,12 @@ class PhotoPlayerViewModel(
 	private val _presentationActive = MutableStateFlow(false)
 	val presentationActive = _presentationActive.asStateFlow()
 
-	fun createPresentationJob() = viewModelScope.launch(Dispatchers.IO) {
+	fun createPresentationJob() = viewModelScope.launch {
 		val photoPlayerPresentationDelay = userPreferences[UserPreferences.photoPlayerPresentationDelay].milliseconds
 
 		while (isActive) {
 			delay(photoPlayerPresentationDelay)
-			showNext()
+			move(1)
 		}
 	}
 

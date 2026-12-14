@@ -39,6 +39,8 @@
     <string name="because_you_watched">Because you watched %1$s</string>
     <string name="lbl_play_all">Play all</string>
     <string name="lbl_shuffle_all">Shuffle all</string>
+    <string name="lbl_recursive_shuffle">Shuffle everything in this folder and its subfolders</string>
+    <string name="msg_recursive_shuffle_loading">Gathering media to shuffle…</string>
     <string name="lbl_play">Play</string>
     <string name="lbl_pause">Pause</string>
     <string name="lbl_exit">Exit</string>
