@@ -26,7 +26,7 @@ class PhotoPlayerFragment : Fragment() {
 		const val ARGUMENT_ALBUM_SORT_ORDER = "album_sort_order"
 		const val ARGUMENT_AUTO_PLAY = "auto_play"
 		const val ARGUMENT_SHUFFLE_PARENT_ID = "shuffle_parent_id"
-		const val ARGUMENT_SHUFFLE_COUNT = "shuffle_count"
+		const val ARGUMENT_SHUFFLE_COUNTS = "shuffle_counts"
 		const val ARGUMENT_SHUFFLE_IDS = "shuffle_ids"
 	}
 
@@ -44,7 +44,10 @@ class PhotoPlayerFragment : Fragment() {
 				try {
 					when {
 						shuffleIds != null -> viewModel.loadShuffledIds(shuffleIds)
-						shuffleParentId != null -> viewModel.loadRecursiveShuffle(shuffleParentId, arguments?.getInt(ARGUMENT_SHUFFLE_COUNT) ?: 0)
+						shuffleParentId != null -> {
+							val counts = arguments?.getIntArray(ARGUMENT_SHUFFLE_COUNTS) ?: IntArray(3)
+							viewModel.loadLibraryShuffle(shuffleParentId, counts[0], counts[1], counts[2])
+						}
 						// The app was restarted and the shuffled list is gone
 						else -> error("Shuffle list no longer available")
 					}

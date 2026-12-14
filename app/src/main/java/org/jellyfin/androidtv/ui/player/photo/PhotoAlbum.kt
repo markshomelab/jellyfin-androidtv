@@ -9,12 +9,15 @@ import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.ItemFilter
 import org.jellyfin.sdk.model.api.ItemSortBy
+import org.jellyfin.sdk.model.api.MediaType
 import org.jellyfin.sdk.model.api.SortOrder
 import java.util.UUID
 
 /**
- * The photos the photo player steps through.
+ * The items the photo player steps through. Usually photos; a recursive shuffle mixes in videos
+ * and songs, which the player plays through before moving on.
  */
 interface PhotoAlbum {
 	val size: Int
@@ -32,8 +35,8 @@ class ListPhotoAlbum(private val items: List<BaseItemDto>) : PhotoAlbum {
 }
 
 /**
- * Hands a shuffled list of photo IDs from the library grid to the photo player. The list can
- * hold hundreds of thousands of IDs, too many for navigation arguments.
+ * Hands a shuffled list of photo, video and song IDs from the library grid to the photo player.
+ * The list can hold hundreds of thousands of IDs, too many for navigation arguments.
  */
 object PendingPhotoShuffle {
 	var ids: List<UUID>? = null
@@ -76,7 +79,7 @@ abstract class OnDemandPhotoAlbum(private val scope: CoroutineScope) : PhotoAlbu
 }
 
 /**
- * Photos with known IDs, already in the order to show them.
+ * Items with known IDs, already in the order to show them.
  */
 class IdListPhotoAlbum(
 	private val api: ApiClient,
@@ -93,34 +96,57 @@ class IdListPhotoAlbum(
 }
 
 /**
- * Every photo below the library [parentId], in an order shuffled once on the device.
+ * Every photo, video and song below the library [libraryId], mixed together in an order shuffled
+ * once on the device.
  *
- * Libraries can hold hundreds of thousands of photos, too many to download as one list. Instead
- * the device shuffles the positions 0 until [size] and asks the server for one photo at a time,
- * at the next shuffled position of a fixed (non-random) sort. Each photo therefore shows exactly
- * once per pass, and playback starts after a single small request.
+ * Libraries can hold hundreds of thousands of items, too many to download as one list. Instead
+ * the device shuffles the positions 0 until [size] and asks the server for one item at a time.
+ * Positions below [photoCount] are photos, the next [videoCount] are videos and the rest songs;
+ * each kind is read from its own query with a fixed (non-random) sort, so the same position
+ * always means the same item. Each item therefore plays exactly once per pass, and playback
+ * starts after a single small request.
  *
  * Only for whole libraries: the server answers these searches quickly there, but searches below
  * a subfolder can take minutes. Subfolders use [IdListPhotoAlbum] instead.
  */
-class RecursiveShufflePhotoAlbum(
+class LibraryShufflePhotoAlbum(
 	private val api: ApiClient,
-	private val parentId: UUID,
-	override val size: Int,
+	private val libraryId: UUID,
+	private val photoCount: Int,
+	private val videoCount: Int,
+	songCount: Int,
 	scope: CoroutineScope,
 ) : OnDemandPhotoAlbum(scope) {
+	override val size = photoCount + videoCount + songCount
+
 	private val order = IntArray(size) { it }.apply { shuffle() }
 
-	override suspend fun fetch(index: Int) = api.itemsApi.getItems(
-		parentId = parentId,
-		recursive = true,
-		includeItemTypes = setOf(BaseItemKind.PHOTO),
-		// A fixed order so the same position always means the same photo
-		sortBy = listOf(ItemSortBy.SORT_NAME, ItemSortBy.DATE_CREATED),
-		sortOrder = listOf(SortOrder.ASCENDING, SortOrder.ASCENDING),
-		startIndex = order[index],
-		limit = 1,
-		fields = ItemRepository.itemFields,
-		enableTotalRecordCount = false,
-	).content.items.firstOrNull()
+	override suspend fun fetch(index: Int): BaseItemDto? {
+		val position = order[index]
+		val (offset, itemTypes, mediaTypes) = when {
+			position < photoCount -> Triple(position, setOf(BaseItemKind.PHOTO), null)
+			position < photoCount + videoCount -> Triple(position - photoCount, null, setOf(MediaType.VIDEO))
+			else -> Triple(position - photoCount - videoCount, setOf(BaseItemKind.AUDIO), null)
+		}
+
+		return api.itemsApi.getItems(
+			parentId = libraryId,
+			recursive = true,
+			includeItemTypes = itemTypes,
+			mediaTypes = mediaTypes,
+			filters = setOf(ItemFilter.IS_NOT_FOLDER),
+			// A fixed order so the same position always means the same item
+			sortBy = listOf(ItemSortBy.SORT_NAME, ItemSortBy.DATE_CREATED),
+			sortOrder = listOf(SortOrder.ASCENDING, SortOrder.ASCENDING),
+			startIndex = offset,
+			limit = 1,
+			fields = ItemRepository.itemFields,
+			enableTotalRecordCount = false,
+		).content.items.firstOrNull()
+	}
 }
+
+/**
+ * Videos and songs, which the photo player plays through instead of showing for a fixed time.
+ */
+val BaseItemDto.isClip get() = mediaType == MediaType.VIDEO || mediaType == MediaType.AUDIO

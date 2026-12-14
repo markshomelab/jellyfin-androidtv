@@ -772,7 +772,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
         mShuffleButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                RecursiveShuffleKt.startRecursiveShuffle(BrowseGridFragment.this, mFolder, v);
+                RecursiveShuffleKt.startRecursiveShuffle(BrowseGridFragment.this, mFolder);
             }
         });
         mShuffleButton.setContentDescription(getString(R.string.lbl_recursive_shuffle));

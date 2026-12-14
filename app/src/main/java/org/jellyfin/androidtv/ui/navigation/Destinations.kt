@@ -131,12 +131,15 @@ object Destinations {
 		putBoolean(PhotoPlayerFragment.ARGUMENT_AUTO_PLAY, autoPlay)
 	}
 
-	fun photoPlayerRecursiveShuffle(
-		parentId: UUID,
-		count: Int,
+	/** Shuffles every photo, video and song in a library, counted by the caller. */
+	fun photoPlayerLibraryShuffle(
+		libraryId: UUID,
+		photos: Int,
+		videos: Int,
+		songs: Int,
 	) = fragmentDestination<PhotoPlayerFragment> {
-		putString(PhotoPlayerFragment.ARGUMENT_SHUFFLE_PARENT_ID, parentId.toString())
-		putInt(PhotoPlayerFragment.ARGUMENT_SHUFFLE_COUNT, count)
+		putString(PhotoPlayerFragment.ARGUMENT_SHUFFLE_PARENT_ID, libraryId.toString())
+		putIntArray(PhotoPlayerFragment.ARGUMENT_SHUFFLE_COUNTS, intArrayOf(photos, videos, songs))
 	}
 
 	/** Shows the photos in [org.jellyfin.androidtv.ui.player.photo.PendingPhotoShuffle] as a slideshow. */
