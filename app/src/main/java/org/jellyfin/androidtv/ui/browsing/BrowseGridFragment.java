@@ -916,6 +916,15 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
                                   RowPresenter.ViewHolder rowViewHolder, Row row) {
 
             if (!(item instanceof BaseRowItem)) return;
+
+            // Let subfolders inherit this grid's image size, image type and grid direction
+            BaseItemDto baseItem = ((BaseRowItem) item).getBaseItem();
+            if (baseItem != null && Utils.isTrue(baseItem.isFolder())) {
+                // Same fallback ItemLauncher uses when the item has no display preferences id
+                String childPreferencesId = baseItem.getDisplayPreferencesId() != null ? baseItem.getDisplayPreferencesId() : baseItem.getId().toString();
+                preferencesRepository.getValue().setLibraryPreferencesParent(childPreferencesId, Objects.requireNonNull(mFolder.getDisplayPreferencesId()));
+            }
+
             itemLauncher.getValue().launch((BaseRowItem) item, mAdapter, requireContext());
         }
     }

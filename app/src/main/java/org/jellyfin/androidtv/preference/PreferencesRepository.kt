@@ -13,6 +13,24 @@ class PreferencesRepository(
 ) {
 	private val libraryPreferences = mutableMapOf<String, LibraryPreferences>()
 
+	// Child display preferences id -> id of the folder it was last opened from
+	private val libraryPreferencesParents = mutableMapOf<String, String>()
+
+	/**
+	 * Remember that the folder with [childId] was opened from the folder with [parentId], so the child's grid display
+	 * settings (image size, image type, grid direction) fall back to the parent's when it has none of its own.
+	 */
+	fun setLibraryPreferencesParent(childId: String, parentId: String) {
+		if (childId == parentId) return
+		libraryPreferencesParents[childId] = parentId
+		libraryPreferences[childId]?.let { linkParent(childId, it) }
+	}
+
+	private fun linkParent(id: String, store: LibraryPreferences) {
+		val parentId = libraryPreferencesParents[id] ?: return
+		store.parent = libraryPreferences[parentId]
+	}
+
 	// FIXME: Remove the blocking API when the remaining callers support suspension.
 	fun getLibraryPreferences(preferencesId: String): LibraryPreferences = runBlocking {
 		loadLibraryPreferences(preferencesId)
@@ -22,6 +40,7 @@ class PreferencesRepository(
 		val store = libraryPreferences[preferencesId] ?: LibraryPreferences(preferencesId, api)
 
 		libraryPreferences[preferencesId] = store
+		linkParent(preferencesId, store)
 
 		if (store.shouldUpdate) store.update()
 
@@ -35,5 +54,6 @@ class PreferencesRepository(
 		userSettingPreferences.update()
 
 		libraryPreferences.clear()
+		libraryPreferencesParents.clear()
 	}
 }
