@@ -1,5 +1,8 @@
 package org.jellyfin.androidtv.ui.browsing
 
+import android.view.Gravity
+import android.view.View
+import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.fragment.app.Fragment
@@ -18,6 +21,7 @@ import org.jellyfin.androidtv.data.repository.ItemRepository
 import org.jellyfin.androidtv.ui.navigation.Destinations
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.androidtv.ui.playback.PlaybackLauncher
+import org.jellyfin.androidtv.ui.player.photo.PendingPhotoShuffle
 import org.jellyfin.sdk.Jellyfin
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.HttpClientOptions
@@ -72,18 +76,32 @@ private fun Fragment.getShuffleApi(): ApiClient {
 }
 
 /**
- * Play everything in [folderId] and all of its subfolders in shuffled order.
- *
- * Looks for photos, videos and songs below the folder and plays whichever kind there is most of:
- * a shuffled photo slideshow of every photo, or a shuffled queue of videos or songs.
+ * What a recursive shuffle found below a folder. For subfolders every ID is known; for whole
+ * libraries photos are only counted and songs are picked when chosen, because the server
+ * answers those searches quickly there.
  */
-fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
+private class ShuffleContents(
+	val photoCount: Int,
+	val photoIds: List<UUID>?,
+	val videoIds: List<UUID>,
+	val songCount: Int,
+	val songIds: List<UUID>?,
+)
+
+private enum class ShuffleKind { PHOTOS, VIDEOS, SONGS }
+
+/**
+ * Play everything in [folder] and all of its subfolders in shuffled order.
+ *
+ * Looks for photos, videos and songs below the folder. When it finds one kind it plays it right
+ * away (a slideshow for photos, a queue for videos or songs); when it finds several it asks
+ * which to play, with a menu next to [anchor].
+ */
+fun Fragment.startRecursiveShuffle(folder: BaseItemDto, anchor: View) {
 	val folderId = folder.id
-	// The server answers searches through a whole library quickly, but searches for videos
-	// inside a subfolder can take minutes, so subfolders are walked one folder at a time.
+	// The server answers searches through a whole library quickly, but searches inside a
+	// subfolder can take minutes, so subfolders are walked one folder at a time instead.
 	val isLibrary = folder.type == BaseItemKind.COLLECTION_FOLDER || folder.type == BaseItemKind.USER_VIEW
-	val navigationRepository by inject<NavigationRepository>()
-	val playbackLauncher by inject<PlaybackLauncher>()
 	val context = requireContext()
 	val api = getShuffleApi()
 
@@ -91,48 +109,39 @@ fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
 
 	viewLifecycleOwner.lifecycleScope.launch {
 		runCatching {
-			coroutineScope {
-				// Photos and songs are counted by item type, which the server answers quickly.
-				// Videos are searched by media type, which makes the server merge alternate
-				// versions across the whole folder tree: slow in big folders. So instead of
-				// counting them first and then picking random ones (two slow searches), pick
-				// the random videos straight away and count those.
-				val photos = async { count(api, folderId, BaseItemKind.PHOTO) }
-				val songs = async { count(api, folderId, BaseItemKind.AUDIO) }
-				val videoIds = async {
-					if (isLibrary) randomIds(api, folderId, mediaType = MediaType.VIDEO)
-					else findVideosInSubfolders(api, folderId).shuffled().take(SHUFFLE_QUEUE_LIMIT)
-				}
-				Triple(photos.await(), songs.await(), videoIds.await())
-			}
+			if (isLibrary) searchLibrary(api, folderId)
+			else walkFolders(api, folderId)
 		}.onFailure { err ->
 			Timber.e(err, "Unable to search folder for recursive shuffle")
-			// Wait until the app is on screen again (the TV may have gone to its screensaver)
 			viewLifecycleOwner.lifecycle.withStarted { showShuffleError(R.string.msg_recursive_shuffle_count_failed, err) }
-		}.onSuccess { (photos, songs, videoIds) ->
-			val videos = videoIds.size
-			Timber.i("Recursive shuffle of $folderId found $photos photos, $songs songs, $videos+ videos")
-			when {
-				photos == 0 && videos == 0 && songs == 0 -> viewLifecycleOwner.lifecycle.withStarted {
-					Toast.makeText(context, R.string.msg_no_playable_items, Toast.LENGTH_LONG).show()
-				}
+		}.onSuccess { contents ->
+			val counts = mapOf(
+				ShuffleKind.PHOTOS to contents.photoCount,
+				ShuffleKind.VIDEOS to contents.videoIds.size,
+				ShuffleKind.SONGS to contents.songCount,
+			).filterValues { it > 0 }
+			Timber.i("Recursive shuffle of $folderId found $counts")
 
-				// Navigating while the app is in the background crashes, so wait until it is on screen
-				photos >= videos && photos >= songs -> viewLifecycleOwner.lifecycle.withStarted {
-					navigationRepository.navigate(Destinations.photoPlayerRecursiveShuffle(folderId, photos))
-				}
-
-				else -> runCatching {
-					val ids = if (videos >= songs) videoIds
-					else randomIds(api, folderId, itemType = BaseItemKind.AUDIO)
-					loadDetails(api, ids)
-				}.onFailure { err ->
-					Timber.e(err, "Unable to load media for recursive shuffle")
-					viewLifecycleOwner.lifecycle.withStarted { showShuffleError(R.string.msg_recursive_shuffle_load_failed, err) }
-				}.onSuccess { items ->
-					viewLifecycleOwner.lifecycle.withStarted {
-						if (items.isEmpty()) Toast.makeText(context, R.string.msg_no_playable_items, Toast.LENGTH_LONG).show()
-						else playbackLauncher.launch(context, items)
+			// Navigating while the app is in the background crashes, so wait until it is on screen
+			viewLifecycleOwner.lifecycle.withStarted {
+				when (counts.size) {
+					0 -> Toast.makeText(context, R.string.msg_no_playable_items, Toast.LENGTH_LONG).show()
+					1 -> playShuffle(api, folderId, contents, counts.keys.first())
+					else -> {
+						val menu = PopupMenu(context, anchor, Gravity.END)
+						counts.forEach { (kind, count) ->
+							val label = when (kind) {
+								ShuffleKind.PHOTOS -> R.string.lbl_recursive_shuffle_photos
+								ShuffleKind.VIDEOS -> R.string.lbl_recursive_shuffle_videos
+								ShuffleKind.SONGS -> R.string.lbl_recursive_shuffle_songs
+							}
+							menu.menu.add(0, kind.ordinal, kind.ordinal, context.getString(label, count))
+						}
+						menu.setOnMenuItemClickListener { item ->
+							playShuffle(api, folderId, contents, ShuffleKind.entries[item.itemId])
+							true
+						}
+						menu.show()
 					}
 				}
 			}
@@ -140,10 +149,61 @@ fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
 	}
 }
 
+private fun Fragment.playShuffle(api: ApiClient, folderId: UUID, contents: ShuffleContents, kind: ShuffleKind) {
+	val context = context ?: return
+	val navigationRepository by inject<NavigationRepository>()
+	val playbackLauncher by inject<PlaybackLauncher>()
+
+	if (kind == ShuffleKind.PHOTOS) {
+		if (contents.photoIds != null) {
+			PendingPhotoShuffle.ids = contents.photoIds.shuffled()
+			navigationRepository.navigate(Destinations.photoPlayerShuffledIds())
+		} else {
+			navigationRepository.navigate(Destinations.photoPlayerRecursiveShuffle(folderId, contents.photoCount))
+		}
+		return
+	}
+
+	viewLifecycleOwner.lifecycleScope.launch {
+		runCatching {
+			val ids = when (kind) {
+				ShuffleKind.VIDEOS -> contents.videoIds.shuffled().take(SHUFFLE_QUEUE_LIMIT)
+				else -> contents.songIds?.shuffled()?.take(SHUFFLE_QUEUE_LIMIT)
+					?: randomIds(api, folderId, itemType = BaseItemKind.AUDIO)
+			}
+			loadDetails(api, ids)
+		}.onFailure { err ->
+			Timber.e(err, "Unable to load media for recursive shuffle")
+			viewLifecycleOwner.lifecycle.withStarted { showShuffleError(R.string.msg_recursive_shuffle_load_failed, err) }
+		}.onSuccess { items ->
+			viewLifecycleOwner.lifecycle.withStarted {
+				if (items.isEmpty()) Toast.makeText(context, R.string.msg_no_playable_items, Toast.LENGTH_LONG).show()
+				else playbackLauncher.launch(context, items)
+			}
+		}
+	}
+}
+
 /**
- * Most subfolders opened when walking a folder tree for videos, to bound the number of requests.
+ * Search a whole library with the server's recursive queries, which are fast at library level.
  */
-private const val SHUFFLE_MAX_FOLDERS = 3000
+private suspend fun searchLibrary(api: ApiClient, libraryId: UUID) = coroutineScope {
+	val photos = async { count(api, libraryId, BaseItemKind.PHOTO) }
+	val songs = async { count(api, libraryId, BaseItemKind.AUDIO) }
+	val videoIds = async { randomIds(api, libraryId, mediaType = MediaType.VIDEO) }
+	ShuffleContents(
+		photoCount = photos.await(),
+		photoIds = null,
+		videoIds = videoIds.await(),
+		songCount = songs.await(),
+		songIds = null,
+	)
+}
+
+/**
+ * Most subfolders opened when walking a folder tree, to bound the number of requests.
+ */
+private const val SHUFFLE_MAX_FOLDERS = 5000
 
 /**
  * Folders listed at the same time when walking a folder tree.
@@ -151,19 +211,26 @@ private const val SHUFFLE_MAX_FOLDERS = 3000
 private const val SHUFFLE_PARALLEL_FOLDERS = 4
 
 /**
- * IDs of every video in [folderId] and all of its subfolders, found by listing one folder at a
- * time instead of searching the whole tree.
- *
- * A recursive video search below a subfolder makes the server merge alternate versions across
- * the tree, which took minutes for a folder of under 100 short videos. Listing a single folder's
- * direct contents is answered from the server's memory and takes milliseconds.
+ * Items listed per request when reading one folder's contents.
  */
-private suspend fun findVideosInSubfolders(
+private const val SHUFFLE_PAGE_SIZE = 2000
+
+/**
+ * Find every photo, video and song in [folderId] and all of its subfolders by listing one folder
+ * at a time.
+ *
+ * Recursive searches below a subfolder take the server minutes on large servers, even for a
+ * folder of under 100 items. Listing a single folder's direct contents is answered from the
+ * server's memory and is fast. Only IDs are kept (16 bytes each), never full item details.
+ */
+private suspend fun walkFolders(
 	api: ApiClient,
 	folderId: UUID,
-): List<UUID> = coroutineScope {
+): ShuffleContents = coroutineScope {
 	val permits = Semaphore(SHUFFLE_PARALLEL_FOLDERS)
-	val videoIds = mutableListOf<UUID>()
+	val photos = mutableListOf<UUID>()
+	val videos = mutableListOf<UUID>()
+	val songs = mutableListOf<UUID>()
 	var pending = listOf(folderId)
 	var opened = 0
 
@@ -176,16 +243,31 @@ private suspend fun findVideosInSubfolders(
 		}.awaitAll()
 
 		pending = results.flatMap { it.first }
-		results.forEach { videoIds += it.second }
+		results.forEach { (_, media) ->
+			media.forEach { item ->
+				when (item.mediaType) {
+					MediaType.PHOTO -> photos += item.id
+					MediaType.VIDEO -> videos += item.id
+					MediaType.AUDIO -> songs += item.id
+					else -> Unit
+				}
+			}
+		}
 	}
 
-	videoIds
+	ShuffleContents(
+		photoCount = photos.size,
+		photoIds = photos,
+		videoIds = videos,
+		songCount = songs.size,
+		songIds = songs,
+	)
 }
 
 /**
- * The direct subfolders and direct videos of [folderId].
+ * The direct subfolders of [folderId] (IDs) and its direct photos, videos and songs.
  */
-private suspend fun listFolder(api: ApiClient, folderId: UUID): Pair<List<UUID>, List<UUID>> {
+private suspend fun listFolder(api: ApiClient, folderId: UUID): Pair<List<UUID>, List<BaseItemDto>> {
 	val folders = api.itemsApi.getItems(
 		parentId = folderId,
 		recursive = false,
@@ -193,17 +275,26 @@ private suspend fun listFolder(api: ApiClient, folderId: UUID): Pair<List<UUID>,
 		enableImages = false,
 		enableUserData = false,
 		enableTotalRecordCount = false,
-	)
-	val videos = api.itemsApi.getItems(
-		parentId = folderId,
-		recursive = false,
-		mediaTypes = setOf(MediaType.VIDEO),
-		filters = setOf(ItemFilter.IS_NOT_FOLDER),
-		enableImages = false,
-		enableUserData = false,
-		enableTotalRecordCount = false,
-	)
-	return folders.content.items.map { it.id } to videos.content.items.map { it.id }
+	).content.items.map { it.id }
+
+	val media = mutableListOf<BaseItemDto>()
+	do {
+		val page = api.itemsApi.getItems(
+			parentId = folderId,
+			recursive = false,
+			mediaTypes = setOf(MediaType.PHOTO, MediaType.VIDEO, MediaType.AUDIO),
+			filters = setOf(ItemFilter.IS_NOT_FOLDER),
+			sortBy = listOf(ItemSortBy.SORT_NAME),
+			startIndex = media.size,
+			limit = SHUFFLE_PAGE_SIZE,
+			enableImages = false,
+			enableUserData = false,
+			enableTotalRecordCount = false,
+		).content.items
+		media += page
+	} while (page.size == SHUFFLE_PAGE_SIZE)
+
+	return folders to media
 }
 
 /**

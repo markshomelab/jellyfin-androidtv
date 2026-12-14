@@ -139,6 +139,11 @@ object Destinations {
 		putInt(PhotoPlayerFragment.ARGUMENT_SHUFFLE_COUNT, count)
 	}
 
+	/** Shows the photos in [org.jellyfin.androidtv.ui.player.photo.PendingPhotoShuffle] as a slideshow. */
+	fun photoPlayerShuffledIds() = fragmentDestination<PhotoPlayerFragment> {
+		putBoolean(PhotoPlayerFragment.ARGUMENT_SHUFFLE_IDS, true)
+	}
+
 	fun videoPlayer(position: Int?) = fragmentDestination<CustomPlaybackOverlayFragment> {
 		putInt("Position", position ?: 0)
 	}

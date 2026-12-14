@@ -64,15 +64,22 @@ class PhotoPlayerViewModel(
 	}
 
 	/**
-	 * Load every photo in [parentId] and its subfolders, shuffled. [count] is the number of
-	 * photos the caller found there.
+	 * Load every photo in the library [parentId], shuffled. [count] is the number of photos the
+	 * caller found there.
 	 */
-	suspend fun loadRecursiveShuffle(parentId: UUID, count: Int) {
-		val shuffledAlbum = RecursiveShufflePhotoAlbum(api, parentId, count, viewModelScope)
-		album = shuffledAlbum
+	suspend fun loadRecursiveShuffle(parentId: UUID, count: Int) =
+		startAlbum(RecursiveShufflePhotoAlbum(api, parentId, count, viewModelScope))
+
+	/**
+	 * Show the photos [ids] in the given order.
+	 */
+	suspend fun loadShuffledIds(ids: List<UUID>) = startAlbum(IdListPhotoAlbum(api, ids, viewModelScope))
+
+	private suspend fun startAlbum(newAlbum: PhotoAlbum) {
+		album = newAlbum
 		albumIndex = 0
 		_currentItem.value = firstAvailable(0, 1)
-		shuffledAlbum.prefetch(1)
+		newAlbum.prefetch(1)
 	}
 
 	/**

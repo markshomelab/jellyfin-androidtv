@@ -41,6 +41,9 @@
     <string name="lbl_shuffle_all">Shuffle all</string>
     <string name="lbl_recursive_shuffle">Shuffle everything in this folder and its subfolders</string>
     <string name="msg_recursive_shuffle_loading">Gathering media to shuffle…</string>
+    <string name="lbl_recursive_shuffle_photos">Shuffle photos (%1$d)</string>
+    <string name="lbl_recursive_shuffle_videos">Shuffle videos (%1$d)</string>
+    <string name="lbl_recursive_shuffle_songs">Shuffle music (%1$d)</string>
     <string name="msg_recursive_shuffle_count_failed">Shuffle could not look through this folder: %1$s</string>
     <string name="msg_recursive_shuffle_load_failed">Shuffle could not load the media: %1$s</string>
     <string name="lbl_play">Play</string>
