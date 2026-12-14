@@ -27,6 +27,11 @@ jobs:
           java-version-file: .tools-versions
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@9de80aa3c95575db3e2f0b073e31fbed0151b9b6 # v6.5.0
+      - name: Use the fork's fixed debug signing key
+        # Without this every run signs with a new random key, and Android refuses to update the installed app
+        run: |
+          mkdir -p ~/.android
+          cp .github/fork-debug.keystore ~/.android/debug.keystore
       - name: Assemble debug APK
         run: ./gradlew assembleDebug
       - name: Rename APK
