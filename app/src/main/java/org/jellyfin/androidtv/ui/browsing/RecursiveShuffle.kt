@@ -4,10 +4,14 @@ import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withStarted
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.data.repository.ItemRepository
@@ -73,7 +77,11 @@ private fun Fragment.getShuffleApi(): ApiClient {
  * Looks for photos, videos and songs below the folder and plays whichever kind there is most of:
  * a shuffled photo slideshow of every photo, or a shuffled queue of videos or songs.
  */
-fun Fragment.startRecursiveShuffle(folderId: UUID) {
+fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
+	val folderId = folder.id
+	// The server answers searches through a whole library quickly, but searches for videos
+	// inside a subfolder can take minutes, so subfolders are walked one folder at a time.
+	val isLibrary = folder.type == BaseItemKind.COLLECTION_FOLDER || folder.type == BaseItemKind.USER_VIEW
 	val navigationRepository by inject<NavigationRepository>()
 	val playbackLauncher by inject<PlaybackLauncher>()
 	val context = requireContext()
@@ -91,21 +99,28 @@ fun Fragment.startRecursiveShuffle(folderId: UUID) {
 				// the random videos straight away and count those.
 				val photos = async { count(api, folderId, BaseItemKind.PHOTO) }
 				val songs = async { count(api, folderId, BaseItemKind.AUDIO) }
-				val videoIds = async { randomIds(api, folderId, mediaType = MediaType.VIDEO) }
+				val videoIds = async {
+					if (isLibrary) randomIds(api, folderId, mediaType = MediaType.VIDEO)
+					else findVideosInSubfolders(api, folderId).shuffled().take(SHUFFLE_QUEUE_LIMIT)
+				}
 				Triple(photos.await(), songs.await(), videoIds.await())
 			}
 		}.onFailure { err ->
 			Timber.e(err, "Unable to search folder for recursive shuffle")
-			showShuffleError(R.string.msg_recursive_shuffle_count_failed, err)
+			// Wait until the app is on screen again (the TV may have gone to its screensaver)
+			viewLifecycleOwner.lifecycle.withStarted { showShuffleError(R.string.msg_recursive_shuffle_count_failed, err) }
 		}.onSuccess { (photos, songs, videoIds) ->
 			val videos = videoIds.size
 			Timber.i("Recursive shuffle of $folderId found $photos photos, $songs songs, $videos+ videos")
 			when {
-				photos == 0 && videos == 0 && songs == 0 ->
+				photos == 0 && videos == 0 && songs == 0 -> viewLifecycleOwner.lifecycle.withStarted {
 					Toast.makeText(context, R.string.msg_no_playable_items, Toast.LENGTH_LONG).show()
+				}
 
-				photos >= videos && photos >= songs ->
+				// Navigating while the app is in the background crashes, so wait until it is on screen
+				photos >= videos && photos >= songs -> viewLifecycleOwner.lifecycle.withStarted {
 					navigationRepository.navigate(Destinations.photoPlayerRecursiveShuffle(folderId, photos))
+				}
 
 				else -> runCatching {
 					val ids = if (videos >= songs) videoIds
@@ -113,14 +128,82 @@ fun Fragment.startRecursiveShuffle(folderId: UUID) {
 					loadDetails(api, ids)
 				}.onFailure { err ->
 					Timber.e(err, "Unable to load media for recursive shuffle")
-					showShuffleError(R.string.msg_recursive_shuffle_load_failed, err)
+					viewLifecycleOwner.lifecycle.withStarted { showShuffleError(R.string.msg_recursive_shuffle_load_failed, err) }
 				}.onSuccess { items ->
-					if (items.isEmpty()) Toast.makeText(context, R.string.msg_no_playable_items, Toast.LENGTH_LONG).show()
-					else playbackLauncher.launch(context, items)
+					viewLifecycleOwner.lifecycle.withStarted {
+						if (items.isEmpty()) Toast.makeText(context, R.string.msg_no_playable_items, Toast.LENGTH_LONG).show()
+						else playbackLauncher.launch(context, items)
+					}
 				}
 			}
 		}
 	}
+}
+
+/**
+ * Most subfolders opened when walking a folder tree for videos, to bound the number of requests.
+ */
+private const val SHUFFLE_MAX_FOLDERS = 3000
+
+/**
+ * Folders listed at the same time when walking a folder tree.
+ */
+private const val SHUFFLE_PARALLEL_FOLDERS = 4
+
+/**
+ * IDs of every video in [folderId] and all of its subfolders, found by listing one folder at a
+ * time instead of searching the whole tree.
+ *
+ * A recursive video search below a subfolder makes the server merge alternate versions across
+ * the tree, which took minutes for a folder of under 100 short videos. Listing a single folder's
+ * direct contents is answered from the server's memory and takes milliseconds.
+ */
+private suspend fun findVideosInSubfolders(
+	api: ApiClient,
+	folderId: UUID,
+): List<UUID> = coroutineScope {
+	val permits = Semaphore(SHUFFLE_PARALLEL_FOLDERS)
+	val videoIds = mutableListOf<UUID>()
+	var pending = listOf(folderId)
+	var opened = 0
+
+	while (pending.isNotEmpty() && opened < SHUFFLE_MAX_FOLDERS) {
+		val level = pending.take(SHUFFLE_MAX_FOLDERS - opened)
+		opened += level.size
+
+		val results = level.map { id ->
+			async(Dispatchers.IO) { permits.withPermit { listFolder(api, id) } }
+		}.awaitAll()
+
+		pending = results.flatMap { it.first }
+		results.forEach { videoIds += it.second }
+	}
+
+	videoIds
+}
+
+/**
+ * The direct subfolders and direct videos of [folderId].
+ */
+private suspend fun listFolder(api: ApiClient, folderId: UUID): Pair<List<UUID>, List<UUID>> {
+	val folders = api.itemsApi.getItems(
+		parentId = folderId,
+		recursive = false,
+		filters = setOf(ItemFilter.IS_FOLDER),
+		enableImages = false,
+		enableUserData = false,
+		enableTotalRecordCount = false,
+	)
+	val videos = api.itemsApi.getItems(
+		parentId = folderId,
+		recursive = false,
+		mediaTypes = setOf(MediaType.VIDEO),
+		filters = setOf(ItemFilter.IS_NOT_FOLDER),
+		enableImages = false,
+		enableUserData = false,
+		enableTotalRecordCount = false,
+	)
+	return folders.content.items.map { it.id } to videos.content.items.map { it.id }
 }
 
 /**
