@@ -58,6 +58,7 @@ import org.jellyfin.androidtv.util.InfoLayoutHelper;
 import org.jellyfin.androidtv.util.KeyProcessor;
 import org.jellyfin.androidtv.util.Utils;
 import org.jellyfin.androidtv.util.apiclient.EmptyResponse;
+import org.jellyfin.androidtv.util.sdk.compat.JavaCompat;
 import org.jellyfin.sdk.api.client.ApiClient;
 import org.jellyfin.sdk.model.api.BaseItemDto;
 import org.jellyfin.sdk.model.api.BaseItemKind;
@@ -920,8 +921,8 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
             // Let subfolders inherit this grid's image size, image type and grid direction
             BaseItemDto baseItem = ((BaseRowItem) item).getBaseItem();
             if (baseItem != null && Utils.isTrue(baseItem.isFolder())) {
-                // Same fallback ItemLauncher uses when the item has no display preferences id
-                String childPreferencesId = baseItem.getDisplayPreferencesId() != null ? baseItem.getDisplayPreferencesId() : baseItem.getId().toString();
+                // Same id ItemLauncher opens the folder with
+                String childPreferencesId = JavaCompat.getFolderDisplayPreferencesId(baseItem);
                 preferencesRepository.getValue().setLibraryPreferencesParent(childPreferencesId, Objects.requireNonNull(mFolder.getDisplayPreferencesId()));
             }
 

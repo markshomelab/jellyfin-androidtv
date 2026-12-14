@@ -47,6 +47,20 @@ abstract class DisplayPreferencesStore(
 	protected open val inheritedKeys: Set<String>
 		get() = emptySet()
 
+	/**
+	 * Whether any of the [inheritedKeys] has a value saved in this store, overriding the [parent].
+	 */
+	val overridesParent: Boolean
+		get() = inheritedKeys.any { it in cachedPreferences }
+
+	/**
+	 * Remove this store's own values for the [inheritedKeys] so they follow the [parent] again, and save that.
+	 */
+	suspend fun resetToParent(): Boolean {
+		inheritedKeys.forEach { cachedPreferences.remove(it) }
+		return commit()
+	}
+
 	private fun lookup(key: String): String? =
 		cachedPreferences[key] ?: if (key in inheritedKeys) parent?.lookup(key) else null
 

@@ -14,6 +14,20 @@ fun BaseItemDto.copyWithDisplayPreferencesId(
 	displayPreferencesId = displayPreferencesId,
 )
 
+/**
+ * Display preferences id to use when opening this folder in the library grid.
+ *
+ * The server only gives plain folders their own id. Every other folder type (photo albums for example) gets one id per
+ * type, so all folders of that type would share one set of display settings and could never inherit from their parent.
+ * Those, and folders without an id, use the item id instead.
+ */
+fun BaseItemDto.getFolderDisplayPreferencesId(): String {
+	val current = displayPreferencesId
+	val ownId = id.toString()
+	return if (current != null && current.replace("-", "").equals(ownId.replace("-", ""), ignoreCase = true)) current
+	else ownId
+}
+
 fun BaseItemDto.copyWithDates(
 	premiereDate: LocalDateTime?,
 	endDate: LocalDateTime?,

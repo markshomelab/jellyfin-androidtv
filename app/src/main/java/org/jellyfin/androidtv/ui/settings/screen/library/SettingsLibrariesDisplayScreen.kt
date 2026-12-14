@@ -2,6 +2,10 @@ package org.jellyfin.androidtv.ui.settings.screen.library
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -17,6 +21,7 @@ import org.jellyfin.androidtv.ui.navigation.focus.focusKey
 import org.jellyfin.androidtv.ui.settings.Routes
 import org.jellyfin.androidtv.ui.settings.compat.rememberPreference
 import org.jellyfin.androidtv.ui.settings.composable.SettingsColumn
+import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import java.util.UUID
 
@@ -28,73 +33,92 @@ fun SettingsLibrariesDisplayScreen(itemId: UUID, displayPreferencesId: String) {
 	val libraryPreferences = rememberLibraryPreferences(displayPreferencesId) ?: return
 
 	val allowViewSelection = item != null && userViewsRepository.allowViewSelection(item.collectionType)
+	val coroutineScope = rememberCoroutineScope()
+	// Bumped after resetting to the parent's settings so the values below are read again
+	var resetCount by remember { mutableIntStateOf(0) }
 
-	SettingsColumn {
-		item {
-			ListSection(
-				overlineContent = { Text(stringResource(R.string.pref_libraries).uppercase()) },
-				headingContent = { Text(item?.name.orEmpty()) },
-			)
-		}
+	key(resetCount) {
+		SettingsColumn {
+			item {
+				ListSection(
+					overlineContent = { Text(stringResource(R.string.pref_libraries).uppercase()) },
+					headingContent = { Text(item?.name.orEmpty()) },
+				)
+			}
 
-		item {
-			var posterSize by rememberPreference(libraryPreferences, LibraryPreferences.posterSize)
+			item {
+				var posterSize by rememberPreference(libraryPreferences, LibraryPreferences.posterSize)
 
-			ListButton(
-				headingContent = { Text(stringResource(R.string.lbl_image_size)) },
-				captionContent = { Text(stringResource(posterSize.nameRes)) },
-				onClick = {
-					router.push(
-						Routes.LIBRARIES_DISPLAY_IMAGE_SIZE,
-						mapOf("itemId" to itemId.toString(), "displayPreferencesId" to displayPreferencesId)
-					)
-				},
-				modifier = Modifier.focusKey(Routes.LIBRARIES_DISPLAY_IMAGE_SIZE, initialFocus = true)
-			)
-		}
+				ListButton(
+					headingContent = { Text(stringResource(R.string.lbl_image_size)) },
+					captionContent = { Text(stringResource(posterSize.nameRes)) },
+					onClick = {
+						router.push(
+							Routes.LIBRARIES_DISPLAY_IMAGE_SIZE,
+							mapOf("itemId" to itemId.toString(), "displayPreferencesId" to displayPreferencesId)
+						)
+					},
+					modifier = Modifier.focusKey(Routes.LIBRARIES_DISPLAY_IMAGE_SIZE, initialFocus = true)
+				)
+			}
 
-		item {
-			var imageType by rememberPreference(libraryPreferences, LibraryPreferences.imageType)
+			item {
+				var imageType by rememberPreference(libraryPreferences, LibraryPreferences.imageType)
 
-			ListButton(
-				headingContent = { Text(stringResource(R.string.lbl_image_type)) },
-				captionContent = { Text(stringResource(imageType.nameRes)) },
-				onClick = {
-					router.push(
-						Routes.LIBRARIES_DISPLAY_IMAGE_TYPE,
-						mapOf("itemId" to itemId.toString(), "displayPreferencesId" to displayPreferencesId)
-					)
-				},
-				modifier = Modifier.focusKey(Routes.LIBRARIES_DISPLAY_IMAGE_TYPE)
-			)
-		}
+				ListButton(
+					headingContent = { Text(stringResource(R.string.lbl_image_type)) },
+					captionContent = { Text(stringResource(imageType.nameRes)) },
+					onClick = {
+						router.push(
+							Routes.LIBRARIES_DISPLAY_IMAGE_TYPE,
+							mapOf("itemId" to itemId.toString(), "displayPreferencesId" to displayPreferencesId)
+						)
+					},
+					modifier = Modifier.focusKey(Routes.LIBRARIES_DISPLAY_IMAGE_TYPE)
+				)
+			}
 
-		item {
-			var gridDirection by rememberPreference(libraryPreferences, LibraryPreferences.gridDirection)
+			item {
+				var gridDirection by rememberPreference(libraryPreferences, LibraryPreferences.gridDirection)
 
-			ListButton(
-				headingContent = { Text(stringResource(R.string.grid_direction)) },
-				captionContent = { Text(stringResource(gridDirection.nameRes)) },
-				onClick = {
-					router.push(
-						Routes.LIBRARIES_DISPLAY_GRID,
-						mapOf("itemId" to itemId.toString(), "displayPreferencesId" to displayPreferencesId)
-					)
-				},
-				modifier = Modifier.focusKey(Routes.LIBRARIES_DISPLAY_GRID)
-			)
-		}
+				ListButton(
+					headingContent = { Text(stringResource(R.string.grid_direction)) },
+					captionContent = { Text(stringResource(gridDirection.nameRes)) },
+					onClick = {
+						router.push(
+							Routes.LIBRARIES_DISPLAY_GRID,
+							mapOf("itemId" to itemId.toString(), "displayPreferencesId" to displayPreferencesId)
+						)
+					},
+					modifier = Modifier.focusKey(Routes.LIBRARIES_DISPLAY_GRID)
+				)
+			}
 
-		if (allowViewSelection) item {
-			var enableSmartScreen by rememberPreference(libraryPreferences, LibraryPreferences.enableSmartScreen)
+			if (libraryPreferences.parent != null && libraryPreferences.overridesParent) item {
+				ListButton(
+					headingContent = { Text(stringResource(R.string.use_parent_display_settings)) },
+					captionContent = { Text(stringResource(R.string.use_parent_display_settings_description)) },
+					onClick = {
+						coroutineScope.launch {
+							libraryPreferences.resetToParent()
+							resetCount++
+						}
+					},
+					modifier = Modifier.focusKey("use_parent_display_settings")
+				)
+			}
 
-			ListButton(
-				headingContent = { Text(stringResource(R.string.enable_smart_view)) },
-				trailingContent = { Checkbox(checked = enableSmartScreen) },
-				captionContent = { Text(stringResource(R.string.enable_smart_view_description)) },
-				onClick = { enableSmartScreen = !enableSmartScreen },
-				modifier = Modifier.focusKey("enable_smart_view")
-			)
+			if (allowViewSelection) item {
+				var enableSmartScreen by rememberPreference(libraryPreferences, LibraryPreferences.enableSmartScreen)
+
+				ListButton(
+					headingContent = { Text(stringResource(R.string.enable_smart_view)) },
+					trailingContent = { Checkbox(checked = enableSmartScreen) },
+					captionContent = { Text(stringResource(R.string.enable_smart_view_description)) },
+					onClick = { enableSmartScreen = !enableSmartScreen },
+					modifier = Modifier.focusKey("enable_smart_view")
+				)
+			}
 		}
 	}
 }
