@@ -1,5 +1,6 @@
 package org.jellyfin.androidtv.ui.player.photo
 
+import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -16,7 +17,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import org.jellyfin.androidtv.R
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.audioApi
 import org.jellyfin.sdk.api.client.extensions.videosApi
@@ -96,8 +99,10 @@ fun PhotoPlayerClip(
 	if (item.mediaType == MediaType.VIDEO) {
 		AndroidView(
 			factory = { viewContext ->
-				PlayerView(viewContext).apply {
-					useController = false
+				// Inflated from XML because the surface type can only be chosen there
+				(LayoutInflater.from(viewContext).inflate(R.layout.photo_player_clip, null) as PlayerView).apply {
+					// Always show the whole picture, letterboxed or pillarboxed, never cropped
+					resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
 					this.player = player
 				}
 			},
