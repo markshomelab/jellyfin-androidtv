@@ -1,6 +1,5 @@
 package org.jellyfin.androidtv.ui.player.photo
 
-import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -21,18 +20,12 @@ import org.jellyfin.sdk.api.client.extensions.userLibraryApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.ItemSortBy
-import org.jellyfin.sdk.model.api.MediaType
 import org.jellyfin.sdk.model.api.SortOrder
 import java.util.UUID
 import org.jellyfin.sdk.model.extensions.ticks
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
-
-/**
- * How far before its end a video may be left and still count as played to the end.
- */
-private val VIDEO_END_TOLERANCE = 3.seconds
 
 class PhotoPlayerViewModel(
 	private val api: ApiClient,
@@ -90,7 +83,7 @@ class PhotoPlayerViewModel(
 	private suspend fun startAlbum(newAlbum: PhotoAlbum) {
 		album = newAlbum
 		albumIndex = 0
-		setCurrentItem(firstAvailable(0, 1))
+		_currentItem.value = firstAvailable(0, 1)
 		newAlbum.prefetch(1)
 	}
 
@@ -119,7 +112,10 @@ class PhotoPlayerViewModel(
 		if (size == 0) return
 
 		val item = runCatching { firstAvailable(Math.floorMod(albumIndex + step, size), step) }.getOrNull()
-		if (item != null) setCurrentItem(item)
+		if (item != null) {
+			_finishedClip.value = null
+			_currentItem.value = item
+		}
 
 		// Get the photo after this one ready while this one is on screen
 		album.prefetch(Math.floorMod(albumIndex + step, size))
@@ -137,51 +133,9 @@ class PhotoPlayerViewModel(
 
 	fun showPrevious() = navigate(-1)
 
-	private fun setCurrentItem(item: BaseItemDto?) {
-		_finishedClip.value = null
-		_currentItem.value = item
-		// Videos open in the regular video player, with all of its controls
-		if (item?.mediaType == MediaType.VIDEO) _videoToPlay.value = item
-	}
-
 	// Videos and songs
 
 	private val _finishedClip = MutableStateFlow<UUID?>(null)
-
-	private val _videoToPlay = MutableStateFlow<BaseItemDto?>(null)
-
-	/** A video the screen should open in the regular video player, or null. */
-	val videoToPlay = _videoToPlay.asStateFlow()
-
-	private var handedOffVideo: BaseItemDto? = null
-	private var handedOffAt = 0L
-
-	/** Called by the screen right before it opens [item] in the regular video player. */
-	fun onVideoHandedOff(item: BaseItemDto) {
-		_videoToPlay.value = null
-		handedOffVideo = item
-		handedOffAt = SystemClock.elapsedRealtime()
-	}
-
-	/**
-	 * Called when the screen is shown again. After a video that played to the end the slideshow
-	 * moves on. When the video was left early with Back, the slideshow pauses on it instead, so
-	 * Back once more leaves the shuffle and Right continues it.
-	 */
-	fun onReturnedFromVideo() {
-		val item = handedOffVideo ?: return
-		handedOffVideo = null
-
-		val watched = (SystemClock.elapsedRealtime() - handedOffAt).milliseconds
-		val runtime = item.runTimeTicks?.ticks
-		val playedToEnd = runtime == null || watched >= runtime - VIDEO_END_TOLERANCE
-
-		when {
-			!playedToEnd -> stopPresentation()
-			presentationActive.value -> _finishedClip.value = item.id
-			else -> showNext()
-		}
-	}
 
 	/** Called by the player when the video or song [id] ended or could not be played. */
 	fun onClipFinished(id: UUID) {
@@ -199,12 +153,9 @@ class PhotoPlayerViewModel(
 
 		while (isActive) {
 			val item = currentItem.value
-			if (item != null && item.mediaType == MediaType.VIDEO) {
-				// Wait however long the video is watched in the regular player
-				_finishedClip.first { it == item.id }
-			} else if (item != null && item.isClip) {
-				// Play songs to the end (or skip them if they fail), with a safety limit in case the
-				// player never reports back
+			if (item != null && item.isClip) {
+				// Play videos and songs to the end (or skip them if they fail), with a safety limit
+				// in case the player never reports back
 				val limit = item.runTimeTicks?.ticks?.plus(30.seconds) ?: 15.minutes
 				withTimeoutOrNull(limit) { _finishedClip.first { it == item.id } }
 			} else {
