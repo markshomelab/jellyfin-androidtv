@@ -29,10 +29,11 @@ fun PhotoPlayerContent(
 			fadeIn() togetherWith fadeOut()
 		}
 	) { item ->
-		if (item != null && item.isClip) {
+		// Songs play here; videos open in the regular video player and show their picture here
+		if (item != null && item.mediaType == MediaType.AUDIO) {
 			Box(modifier = Modifier.fillMaxSize()) {
 				// Songs have no picture of their own, so show their cover behind the (empty) player
-				if (item.mediaType == MediaType.AUDIO) PhotoPlayerImage(item)
+				PhotoPlayerImage(item)
 				PhotoPlayerClip(
 					item = item,
 					onFinished = { onClipFinished(item) },

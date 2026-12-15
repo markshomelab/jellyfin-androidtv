@@ -6,7 +6,11 @@ import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
 import androidx.fragment.compose.content
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.filterNotNull
+import org.jellyfin.androidtv.ui.playback.PlaybackLauncher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jellyfin.androidtv.R
@@ -32,9 +36,20 @@ class PhotoPlayerFragment : Fragment() {
 
 	private val viewModel by viewModel<PhotoPlayerViewModel>()
 	private val navigationRepository by inject<NavigationRepository>()
+	private val playbackLauncher by inject<PlaybackLauncher>()
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
+
+		// Shuffles open videos in the regular video player, for its full controls
+		lifecycleScope.launch {
+			repeatOnLifecycle(Lifecycle.State.RESUMED) {
+				viewModel.videoToPlay.filterNotNull().collect { item ->
+					viewModel.onVideoHandedOff(item)
+					playbackLauncher.launch(requireContext(), listOf(item))
+				}
+			}
+		}
 
 		// Load requested item in viewmodel
 		lifecycleScope.launch {
@@ -75,6 +90,11 @@ class PhotoPlayerFragment : Fragment() {
 			val autoPlay = arguments?.getBoolean(ARGUMENT_AUTO_PLAY) == true
 			if (autoPlay) viewModel.startPresentation()
 		}
+	}
+
+	override fun onResume() {
+		super.onResume()
+		viewModel.onReturnedFromVideo()
 	}
 
 	override fun onCreateView(

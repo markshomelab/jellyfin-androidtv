@@ -24,8 +24,11 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
+import org.jellyfin.androidtv.data.repository.ItemRepository
+import org.jellyfin.androidtv.ui.navigation.Destination
 import org.jellyfin.androidtv.ui.navigation.Destinations
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
+import org.jellyfin.androidtv.ui.playback.PlaybackLauncher
 import org.jellyfin.androidtv.ui.player.photo.PendingPhotoShuffle
 import org.jellyfin.sdk.Jellyfin
 import org.jellyfin.sdk.api.client.ApiClient
@@ -85,6 +88,7 @@ fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
 	// subfolder can take minutes, so subfolders are walked one folder at a time instead.
 	val isLibrary = folder.type == BaseItemKind.COLLECTION_FOLDER || folder.type == BaseItemKind.USER_VIEW
 	val navigationRepository by inject<NavigationRepository>()
+	val playbackLauncher by inject<PlaybackLauncher>()
 	val context = requireContext()
 	val api = getShuffleApi()
 	// Captured now, while the screen exists: after a long search it may be gone
@@ -103,7 +107,7 @@ fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
 		}
 
 		var error: Exception? = null
-		val destination = try {
+		val start: ShuffleStart? = try {
 			if (isLibrary) {
 				// Only counted here; the player asks for one item at a time
 				val (photos, videos, songs) = coroutineScope {
@@ -113,16 +117,33 @@ fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
 					Triple(photos.await(), videos.await(), songs.await())
 				}
 				Timber.i("Recursive shuffle of library $folderId found $photos photos, $videos videos, $songs songs")
-				if (photos + videos + songs == 0) null
-				else Destinations.photoPlayerLibraryShuffle(folderId, photos, videos, songs)
+				when {
+					photos + videos + songs == 0 -> null
+					// Only videos: the regular video player with a shuffled queue
+					photos == 0 && songs == 0 -> {
+						status.show(context.getString(R.string.msg_recursive_shuffle_preparing_videos))
+						ShuffleStart.Videos(loadDetails(api, randomIds(api, folderId, mediaType = MediaType.VIDEO)))
+					}
+					else -> ShuffleStart.Slideshow(Destinations.photoPlayerLibraryShuffle(folderId, photos, videos, songs))
+				}
 			} else {
 				// Collecting and shuffling a long list is kept off the thread that draws the screen
-				val ids = withContext(Dispatchers.Default) { walkFolders(api, folderId, found).shuffled() }
-				Timber.i("Recursive shuffle of folder $folderId found ${ids.size} items")
-				if (ids.isEmpty()) null
-				else {
-					PendingPhotoShuffle.ids = ids
-					Destinations.photoPlayerShuffledIds()
+				val (ids, onlyVideos) = withContext(Dispatchers.Default) {
+					walkFolders(api, folderId, found).let { (ids, onlyVideos) -> ids.shuffled() to onlyVideos }
+				}
+				Timber.i("Recursive shuffle of folder $folderId found ${ids.size} items, only videos: $onlyVideos")
+				when {
+					ids.isEmpty() -> null
+					// Only videos: the regular video player with a shuffled queue
+					onlyVideos -> {
+						progress.cancel()
+						status.show(context.getString(R.string.msg_recursive_shuffle_preparing_videos))
+						ShuffleStart.Videos(loadDetails(api, ids.take(SHUFFLE_VIDEO_QUEUE_LIMIT)))
+					}
+					else -> {
+						PendingPhotoShuffle.ids = ids
+						ShuffleStart.Slideshow(Destinations.photoPlayerShuffledIds())
+					}
 				}
 			}
 		} catch (err: CancellationException) {
@@ -140,12 +161,35 @@ fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
 		// Navigating while the app is in the background crashes, so wait until it is on screen
 		owner.lifecycle.withStarted {
 			val err = error
-			if (err != null) showShuffleError(context, R.string.msg_recursive_shuffle_count_failed, err)
-			else if (destination == null) Toast.makeText(context, R.string.msg_no_playable_items, Toast.LENGTH_LONG).show()
-			else navigationRepository.navigate(destination)
+			when {
+				err != null -> showShuffleError(context, R.string.msg_recursive_shuffle_count_failed, err)
+				start == null -> Toast.makeText(context, R.string.msg_no_playable_items, Toast.LENGTH_LONG).show()
+				start is ShuffleStart.Slideshow -> navigationRepository.navigate(start.destination)
+				start is ShuffleStart.Videos && start.items.isEmpty() -> Toast.makeText(context, R.string.msg_no_playable_items, Toast.LENGTH_LONG).show()
+				start is ShuffleStart.Videos -> playbackLauncher.launch(context, start.items)
+			}
 		}
 	}
 }
+
+/**
+ * How a recursive shuffle starts: a slideshow that mixes photos, videos and songs, or, when a
+ * folder holds only videos, the regular video player with a shuffled queue.
+ */
+private sealed interface ShuffleStart {
+	data class Slideshow(val destination: Destination) : ShuffleStart
+	data class Videos(val items: List<BaseItemDto>) : ShuffleStart
+}
+
+/**
+ * Most videos in one shuffled video queue. Their full details are loaded before playback starts.
+ */
+private const val SHUFFLE_VIDEO_QUEUE_LIMIT = 500
+
+/**
+ * Items whose full details are loaded per request when building a video queue.
+ */
+private const val SHUFFLE_DETAILS_BATCH_SIZE = 25
 
 /**
  * How often the running count in the search message is refreshed.
@@ -204,7 +248,8 @@ private const val SHUFFLE_PAGE_SIZE = 2000
 
 /**
  * IDs of every photo, video and song in [folderId] and all of its subfolders, found by listing one
- * folder at a time. [found] counts them as they come in, for the progress message.
+ * folder at a time. [found] counts them as they come in, for the progress message. Also says
+ * whether every one of them is a video.
  *
  * Recursive searches below a subfolder take the server minutes on large servers, even for a
  * folder of under 100 items. Listing a single folder's direct contents is answered from the
@@ -214,9 +259,10 @@ private suspend fun walkFolders(
 	api: ApiClient,
 	folderId: UUID,
 	found: AtomicInteger,
-): List<UUID> = coroutineScope {
+): Pair<List<UUID>, Boolean> = coroutineScope {
 	val permits = Semaphore(SHUFFLE_PARALLEL_FOLDERS)
 	val ids = mutableListOf<UUID>()
+	var onlyVideos = true
 	var pending = listOf(folderId)
 	var opened = 0
 
@@ -231,16 +277,22 @@ private suspend fun walkFolders(
 		}.awaitAll()
 
 		pending = results.flatMap { it.first }
-		results.forEach { (_, media) -> ids += media }
+		results.forEach { (_, media) ->
+			media.forEach { (id, mediaType) ->
+				ids += id
+				if (mediaType != MediaType.VIDEO) onlyVideos = false
+			}
+		}
 	}
 
-	ids
+	ids to onlyVideos
 }
 
 /**
- * IDs of the direct subfolders of [folderId] and of its direct photos, videos and songs.
+ * IDs of the direct subfolders of [folderId], and IDs and media types of its direct photos,
+ * videos and songs.
  */
-private suspend fun listFolder(api: ApiClient, folderId: UUID): Pair<List<UUID>, List<UUID>> {
+private suspend fun listFolder(api: ApiClient, folderId: UUID): Pair<List<UUID>, List<Pair<UUID, MediaType?>>> {
 	val folders = api.itemsApi.getItems(
 		parentId = folderId,
 		recursive = false,
@@ -250,7 +302,7 @@ private suspend fun listFolder(api: ApiClient, folderId: UUID): Pair<List<UUID>,
 		enableTotalRecordCount = false,
 	).content.items.map { it.id }
 
-	val media = mutableListOf<UUID>()
+	val media = mutableListOf<Pair<UUID, MediaType?>>()
 	do {
 		val page = api.itemsApi.getItems(
 			parentId = folderId,
@@ -263,7 +315,7 @@ private suspend fun listFolder(api: ApiClient, folderId: UUID): Pair<List<UUID>,
 			enableImages = false,
 			enableUserData = false,
 			enableTotalRecordCount = false,
-		).content.items.map { it.id }
+		).content.items.map { it.id to it.mediaType }
 		media += page
 	} while (page.size == SHUFFLE_PAGE_SIZE)
 
@@ -295,4 +347,57 @@ private suspend fun count(
 private fun showShuffleError(context: Context, @StringRes message: Int, err: Throwable) {
 	val reason = err.message?.take(120) ?: err.javaClass.simpleName
 	Toast.makeText(context, context.getString(message, reason), Toast.LENGTH_LONG).show()
+}
+
+/**
+ * IDs of up to [SHUFFLE_VIDEO_QUEUE_LIMIT] random items in [folderId] and all of its subfolders,
+ * without repeats. Only used for whole libraries, where the server answers this quickly.
+ */
+private suspend fun randomIds(
+	api: ApiClient,
+	folderId: UUID,
+	mediaType: MediaType,
+): List<UUID> = withContext(Dispatchers.IO) {
+	api.itemsApi.getItems(
+		parentId = folderId,
+		recursive = true,
+		mediaTypes = setOf(mediaType),
+		filters = setOf(ItemFilter.IS_NOT_FOLDER),
+		sortBy = listOf(ItemSortBy.RANDOM),
+		limit = SHUFFLE_VIDEO_QUEUE_LIMIT,
+		enableImages = false,
+		enableUserData = false,
+		enableTotalRecordCount = false,
+	).content.items.map { it.id }
+}
+
+/**
+ * Full details (media sources, streams, chapters) for [ids], which the video player needs,
+ * loaded a few small batches at a time and kept in the order of [ids]. A batch that fails is
+ * skipped instead of failing the whole queue.
+ */
+private suspend fun loadDetails(
+	api: ApiClient,
+	ids: List<UUID>,
+): List<BaseItemDto> = coroutineScope {
+	val permits = Semaphore(SHUFFLE_PARALLEL_FOLDERS)
+	val batches = ids.chunked(SHUFFLE_DETAILS_BATCH_SIZE).map { batch ->
+		async(Dispatchers.IO) {
+			permits.withPermit {
+				runCatching {
+					val byId = api.itemsApi.getItems(
+						ids = batch,
+						fields = ItemRepository.itemFields,
+						enableTotalRecordCount = false,
+					).content.items.associateBy { it.id }
+					batch.mapNotNull { byId[it] }
+				}
+			}
+		}
+	}.awaitAll()
+
+	val items = batches.flatMap { it.getOrDefault(emptyList()) }
+	// Every batch failed: report why instead of saying there is nothing to play
+	if (items.isEmpty() && ids.isNotEmpty()) throw batches.firstNotNullOf { it.exceptionOrNull() }
+	items
 }
