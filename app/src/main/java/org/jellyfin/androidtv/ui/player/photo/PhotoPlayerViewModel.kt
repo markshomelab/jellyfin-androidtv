@@ -7,7 +7,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.data.repository.ItemRepository
@@ -20,14 +22,18 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.SortOrder
 import java.util.UUID
+import org.jellyfin.sdk.model.extensions.ticks
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 class PhotoPlayerViewModel(
 	private val api: ApiClient,
 	private val userPreferences: UserPreferences,
 ) : ViewModel() {
-	private var album: List<BaseItemDto> = emptyList()
+	private var album: PhotoAlbum = ListPhotoAlbum(emptyList())
 	private var albumIndex = -1
+	private var navigationJob: Job? = null
 
 	private val _currentItem = MutableStateFlow<BaseItemDto?>(null)
 	val currentItem = _currentItem.asStateFlow()
@@ -51,37 +57,89 @@ class PhotoPlayerViewModel(
 				sortOrder = listOf(sortOrder),
 			).content
 		}
-		album = albumResponse.items
-		albumIndex = album.indexOfFirst { it.id == id }
+		album = ListPhotoAlbum(albumResponse.items)
+		albumIndex = albumResponse.items.indexOfFirst { it.id == id }
 
 		// In some rare cases the album of the image might be empty when the
 		// files are considered invalid by the server
-		if (album.isEmpty()) {
-			album = listOf(itemResponse)
+		if (album.size == 0) {
+			album = ListPhotoAlbum(listOf(itemResponse))
 			albumIndex = 0
 		}
 	}
 
-	// Album actions
+	/**
+	 * Load every photo, video and song in the library [libraryId], shuffled together. The counts
+	 * are what the caller found there.
+	 */
+	suspend fun loadLibraryShuffle(libraryId: UUID, photos: Int, videos: Int, songs: Int) =
+		startAlbum(LibraryShufflePhotoAlbum(api, libraryId, photos, videos, songs, viewModelScope))
 
-	fun showNext() {
-		if (album.isEmpty()) return
+	/**
+	 * Show the photos, videos and songs [ids] in the given order.
+	 */
+	suspend fun loadShuffledIds(ids: List<UUID>) = startAlbum(IdListPhotoAlbum(api, ids, viewModelScope))
 
-		albumIndex++
-		if (albumIndex == album.size) albumIndex = 0
-
-		_currentItem.value = album[albumIndex]
-		restartPresentation()
+	private suspend fun startAlbum(newAlbum: PhotoAlbum) {
+		album = newAlbum
+		albumIndex = 0
+		_currentItem.value = firstAvailable(0, 1)
+		newAlbum.prefetch(1)
 	}
 
-	fun showPrevious() {
-		if (album.isEmpty()) return
+	/**
+	 * Find the first photo that still exists, starting at [start] and moving by [step]. Updates
+	 * [albumIndex] to its position.
+	 */
+	private suspend fun firstAvailable(start: Int, step: Int): BaseItemDto? {
+		val size = album.size
+		var index = start
+		repeat(minOf(size, 10)) {
+			val item = album.get(index)
+			if (item != null) {
+				albumIndex = index
+				return item
+			}
+			index = Math.floorMod(index + step, size)
+		}
+		return null
+	}
 
-		albumIndex--
-		if (albumIndex == -1) albumIndex = album.size - 1
+	// Album actions
 
-		_currentItem.value = album[albumIndex]
-		restartPresentation()
+	private suspend fun move(step: Int) {
+		val size = album.size
+		if (size == 0) return
+
+		val item = runCatching { firstAvailable(Math.floorMod(albumIndex + step, size), step) }.getOrNull()
+		if (item != null) {
+			_finishedClip.value = null
+			_currentItem.value = item
+		}
+
+		// Get the photo after this one ready while this one is on screen
+		album.prefetch(Math.floorMod(albumIndex + step, size))
+	}
+
+	private fun navigate(step: Int) {
+		navigationJob?.cancel()
+		navigationJob = viewModelScope.launch {
+			move(step)
+			restartPresentation()
+		}
+	}
+
+	fun showNext() = navigate(1)
+
+	fun showPrevious() = navigate(-1)
+
+	// Videos and songs
+
+	private val _finishedClip = MutableStateFlow<UUID?>(null)
+
+	/** Called by the player when the video or song [id] ended or could not be played. */
+	fun onClipFinished(id: UUID) {
+		_finishedClip.value = id
 	}
 
 	// Presentation
@@ -90,12 +148,20 @@ class PhotoPlayerViewModel(
 	private val _presentationActive = MutableStateFlow(false)
 	val presentationActive = _presentationActive.asStateFlow()
 
-	fun createPresentationJob() = viewModelScope.launch(Dispatchers.IO) {
+	fun createPresentationJob() = viewModelScope.launch {
 		val photoPlayerPresentationDelay = userPreferences[UserPreferences.photoPlayerPresentationDelay].milliseconds
 
 		while (isActive) {
-			delay(photoPlayerPresentationDelay)
-			showNext()
+			val item = currentItem.value
+			if (item != null && item.isClip) {
+				// Play videos and songs to the end (or skip them if they fail), with a safety limit
+				// in case the player never reports back
+				val limit = item.runTimeTicks?.ticks?.plus(30.seconds) ?: 15.minutes
+				withTimeoutOrNull(limit) { _finishedClip.first { it == item.id } }
+			} else {
+				delay(photoPlayerPresentationDelay)
+			}
+			move(1)
 		}
 	}
 

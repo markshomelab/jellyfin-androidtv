@@ -105,11 +105,11 @@ public class ItemLauncher {
 
                 // or generic handling
                 if (Utils.isTrue(baseItem.isFolder())) {
-                    // Some items don't have a display preferences id, but it's required for StdGridFragment
-                    // Use the id of the item as a workaround, it's a unique key for the specific item
-                    // Which is exactly what we want
-                    if (baseItem.getDisplayPreferencesId() == null) {
-                        baseItem = JavaCompat.copyWithDisplayPreferencesId(baseItem, baseItem.getId().toString());
+                    // Give every folder its own display preferences id (the server shares one id between all folders of
+                    // the same type, like photo albums), so it can have its own settings or inherit its parent's
+                    String folderPreferencesId = JavaCompat.getFolderDisplayPreferencesId(baseItem);
+                    if (!folderPreferencesId.equals(baseItem.getDisplayPreferencesId())) {
+                        baseItem = JavaCompat.copyWithDisplayPreferencesId(baseItem, folderPreferencesId);
                     }
 
                     navigationRepository.getValue().navigate(Destinations.INSTANCE.libraryBrowser(baseItem, null));

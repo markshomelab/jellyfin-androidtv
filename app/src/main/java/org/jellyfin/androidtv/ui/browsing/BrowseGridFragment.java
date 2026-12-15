@@ -58,6 +58,7 @@ import org.jellyfin.androidtv.util.InfoLayoutHelper;
 import org.jellyfin.androidtv.util.KeyProcessor;
 import org.jellyfin.androidtv.util.Utils;
 import org.jellyfin.androidtv.util.apiclient.EmptyResponse;
+import org.jellyfin.androidtv.util.sdk.compat.JavaCompat;
 import org.jellyfin.sdk.api.client.ApiClient;
 import org.jellyfin.sdk.model.api.BaseItemDto;
 import org.jellyfin.sdk.model.api.BaseItemKind;
@@ -180,6 +181,9 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
                     sortOptions.put(7, new SortOption(getString(R.string.lbl_runtime), ItemSortBy.RUNTIME, SortOrder.ASCENDING));
                 }
             }
+
+            // Random order (server-side ItemSortBy.RANDOM). Key 8 so it is always last in the menu.
+            sortOptions.put(8, new SortOption(getString(R.string.random), ItemSortBy.RANDOM, SortOrder.ASCENDING));
         }
 
         setDefaultGridRowCols(mPosterSizeSetting, mImageType);
@@ -659,6 +663,8 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
                 break;
             default:
                 mAdapter = new ItemRowAdapter(requireContext(), mRowDef.getQuery(), chunkSize, mRowDef.getPreferParentThumb(), mRowDef.isStaticHeight(), mCardPresenter, null);
+                // Library grids shuffle once on the device when sorted by Random, so paging has no repeats or gaps
+                mAdapter.setStableRandomOrder(true);
                 break;
         }
         mDirty = false;
@@ -707,6 +713,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
     }
 
     private ImageButton mSortButton;
+    private ImageButton mShuffleButton;
     private ImageButton mSettingsButton;
     private ImageButton mUnwatchedButton;
     private ImageButton mFavoriteButton;
@@ -756,6 +763,20 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
         mSortButton.setContentDescription(getString(R.string.lbl_sort_by));
 
         binding.toolBar.addView(mSortButton);
+
+        // Plays everything in this folder and all of its subfolders in shuffled order
+        mShuffleButton = new ImageButton(requireContext(), null, 0, R.style.Button_Icon);
+        mShuffleButton.setImageResource(R.drawable.ic_shuffle);
+        mShuffleButton.setMaxHeight(size);
+        mShuffleButton.setAdjustViewBounds(true);
+        mShuffleButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                RecursiveShuffleKt.startRecursiveShuffle(BrowseGridFragment.this, mFolder);
+            }
+        });
+        mShuffleButton.setContentDescription(getString(R.string.lbl_recursive_shuffle));
+        binding.toolBar.addView(mShuffleButton);
 
         if (mRowDef.getQueryType() == QueryType.Items) {
             mUnwatchedButton = new ImageButton(requireContext(), null, 0, R.style.Button_Icon);
@@ -911,6 +932,15 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
                                   RowPresenter.ViewHolder rowViewHolder, Row row) {
 
             if (!(item instanceof BaseRowItem)) return;
+
+            // Let subfolders inherit this grid's image size, image type and grid direction
+            BaseItemDto baseItem = ((BaseRowItem) item).getBaseItem();
+            if (baseItem != null && Utils.isTrue(baseItem.isFolder())) {
+                // Same id ItemLauncher opens the folder with
+                String childPreferencesId = JavaCompat.getFolderDisplayPreferencesId(baseItem);
+                preferencesRepository.getValue().setLibraryPreferencesParent(childPreferencesId, Objects.requireNonNull(mFolder.getDisplayPreferencesId()));
+            }
+
             itemLauncher.getValue().launch((BaseRowItem) item, mAdapter, requireContext());
         }
     }

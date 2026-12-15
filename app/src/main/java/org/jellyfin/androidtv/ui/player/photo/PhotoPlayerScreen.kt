@@ -42,6 +42,7 @@ fun PhotoPlayerScreen() {
 	) {
 		PhotoPlayerContent(
 			item = item,
+			onClipFinished = { viewModel.onClipFinished(it.id) },
 		)
 
 		PhotoPlayerOverlay(

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -14,22 +15,43 @@ import org.jellyfin.androidtv.util.apiclient.itemImages
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.ImageType
+import org.jellyfin.sdk.model.api.MediaType
 import org.koin.compose.koinInject
 
 @Composable
 fun PhotoPlayerContent(
 	item: BaseItemDto?,
+	onClipFinished: (BaseItemDto) -> Unit = {},
 ) {
-	val api = koinInject<ApiClient>()
-	val resources = LocalResources.current
-
 	AnimatedContent(
 		targetState = item,
 		transitionSpec = {
 			fadeIn() togetherWith fadeOut()
 		}
 	) { item ->
-		val image = item?.itemImages[ImageType.PRIMARY]
+		if (item != null && item.isClip) {
+			Box(modifier = Modifier.fillMaxSize()) {
+				// Songs have no picture of their own, so show their cover behind the (empty) player
+				if (item.mediaType == MediaType.AUDIO) PhotoPlayerImage(item)
+				PhotoPlayerClip(
+					item = item,
+					onFinished = { onClipFinished(item) },
+				)
+			}
+		} else {
+			PhotoPlayerImage(item)
+		}
+	}
+}
+
+@Composable
+private fun PhotoPlayerImage(item: BaseItemDto?) {
+	val api = koinInject<ApiClient>()
+	val resources = LocalResources.current
+
+	// Nothing to show until the first item has loaded
+	if (item != null) {
+		val image = item.itemImages[ImageType.PRIMARY]
 
 		AsyncImage(
 			url = image?.getUrl(

@@ -17,6 +17,10 @@ class LibraryPreferences(
 	displayPreferencesId = displayPreferencesId,
 	api = api,
 ) {
+	// Subfolders without their own display settings use the ones of the folder they were opened from
+	override val inheritedKeys: Set<String>
+		get() = INHERITED_KEYS
+
 	companion object {
 		val posterSize = enumPreference("PosterSize", PosterSize.MED)
 		val imageType = enumPreference("ImageType", ImageType.POSTER)
@@ -30,5 +34,7 @@ class LibraryPreferences(
 		// Item sorting
 		val sortBy = enumPreference("SortBy", ItemSortBy.SORT_NAME)
 		val sortOrder = enumPreference("SortOrder", SortOrder.ASCENDING)
+
+		private val INHERITED_KEYS = setOf(posterSize.key, imageType.key, gridDirection.key)
 	}
 }

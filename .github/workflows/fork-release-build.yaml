@@ -1,0 +1,57 @@
+# Fork-only: builds the optimized release ("production") APK from master and
+# publishes it as the "production" release so it can be downloaded onto a TV.
+# It installs as its own app ("Jellyfin Shuffle"), next to the official Jellyfin
+# app and the "Jellyfin Debug" test build.
+name: Fork / Production build
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build production APK
+    runs-on: ubuntu-latest
+    if: ${{ !contains(github.repository_owner, 'jellyfin') }}
+    env:
+      # Version name shows the upstream base; the code only has to grow with every build
+      JELLYFIN_VERSION: 0.20.2-fork.${{ github.run_number }}
+      JELLYFIN_VERSION_CODE: ${{ github.run_number }}
+      RELEASE_APPLICATION_ID_SUFFIX: .fork
+      RELEASE_APP_NAME: Jellyfin Shuffle
+      # Reuse the fork's fixed key (the same one that signs the debug test builds)
+      KEYSTORE_FILE: ${{ github.workspace }}/.github/fork-debug.keystore
+      KEYSTORE_PASSWORD: android
+      SIGNING_KEY_ALIAS: androiddebugkey
+      SIGNING_KEY_PASSWORD: android
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version-file: .tools-versions
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@9de80aa3c95575db3e2f0b073e31fbed0151b9b6 # v6.5.0
+      - name: Assemble release APK
+        run: ./gradlew assembleRelease
+      - name: Rename APK
+        run: |
+          mkdir -p out
+          cp "$(find app/build/outputs/apk/release -name '*.apk' | head -n1)" out/jellyfin-production.apk
+      - name: Publish production release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete production --yes --cleanup-tag || true
+          gh release create production out/jellyfin-production.apk \
+            --latest \
+            --target "$GITHUB_SHA" \
+            --title "Production build ${JELLYFIN_VERSION}" \
+            --notes "Optimized release build of master at ${GITHUB_SHA}. Installs as 'Jellyfin Shuffle', next to the official app and 'Jellyfin Debug'."

@@ -39,6 +39,12 @@
     <string name="because_you_watched">Because you watched %1$s</string>
     <string name="lbl_play_all">Play all</string>
     <string name="lbl_shuffle_all">Shuffle all</string>
+    <string name="lbl_recursive_shuffle">Shuffle everything in this folder and its subfolders</string>
+    <string name="msg_recursive_shuffle_loading">Gathering media to shuffle…</string>
+    <string name="msg_recursive_shuffle_preparing_videos">Preparing videos…</string>
+    <string name="msg_recursive_shuffle_progress">Gathering media to shuffle… %1$d found</string>
+    <string name="msg_recursive_shuffle_count_failed">Shuffle could not look through this folder: %1$s</string>
+    <string name="msg_recursive_shuffle_load_failed">Shuffle could not load the media: %1$s</string>
     <string name="lbl_play">Play</string>
     <string name="lbl_pause">Pause</string>
     <string name="lbl_exit">Exit</string>
@@ -699,4 +705,6 @@
     <string name="truehd">TrueHD</string>
     <string name="eac3_atmos">DD+ Atmos</string>
     <string name="truehd_atmos">TrueHD Atmos</string>
+    <string name="use_parent_display_settings">Use parent folder\'s settings</string>
+    <string name="use_parent_display_settings_description">Image size, image type and grid direction follow the folder this one was opened from</string>
 </resources>

@@ -52,6 +52,7 @@ import org.koin.java.KoinJavaComponent;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 import kotlin.Lazy;
 import timber.log.Timber;
@@ -94,6 +95,11 @@ public class ItemRowAdapter extends MutableObjectAdapter<Object> {
     private int itemsLoaded = 0;
     private int totalItems = 0;
     private boolean fullyLoaded = false;
+
+    // Shuffle-once support for ItemSortBy.RANDOM (see ItemRowAdapterHelper.retrieveItemsInStableRandomOrder)
+    private boolean stableRandomOrder = false;
+    private List<UUID> randomOrderIds = null;
+    private GetItemsRequest randomOrderQuery = null;
 
     private final Object currentlyRetrievingSemaphore = new Object();
     private boolean currentlyRetrieving = false;
@@ -354,6 +360,30 @@ public class ItemRowAdapter extends MutableObjectAdapter<Object> {
 
     public int getItemsLoaded() {
         return itemsLoaded;
+    }
+
+    public boolean getStableRandomOrder() {
+        return stableRandomOrder;
+    }
+
+    public void setStableRandomOrder(boolean value) {
+        stableRandomOrder = value;
+    }
+
+    public List<UUID> getRandomOrderIds() {
+        return randomOrderIds;
+    }
+
+    public void setRandomOrderIds(List<UUID> ids) {
+        randomOrderIds = ids;
+    }
+
+    public GetItemsRequest getRandomOrderQuery() {
+        return randomOrderQuery;
+    }
+
+    public void setRandomOrderQuery(GetItemsRequest query) {
+        randomOrderQuery = query;
     }
 
     public void setTotalItems(int amt) {

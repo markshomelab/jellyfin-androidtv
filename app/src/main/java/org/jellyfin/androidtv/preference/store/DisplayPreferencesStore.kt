@@ -25,6 +25,45 @@ abstract class DisplayPreferencesStore(
 	override val shouldUpdate: Boolean
 		get() = displayPreferencesDto == null
 
+	/**
+	 * Store to fall back to for [inheritedKeys] that have no value saved in this store. Inherited values are only read, they
+	 * are never written to this store or sent to the server, so changes to the parent keep flowing down until this store
+	 * gets its own value.
+	 */
+	var parent: DisplayPreferencesStore? = null
+		set(value) {
+			// Refuse links that would create a loop
+			var ancestor = value
+			while (ancestor != null) {
+				if (ancestor === this) return
+				ancestor = ancestor.parent
+			}
+			field = value
+		}
+
+	/**
+	 * Keys that are looked up in [parent] when this store has no value for them.
+	 */
+	protected open val inheritedKeys: Set<String>
+		get() = emptySet()
+
+	/**
+	 * Whether any of the [inheritedKeys] has a value saved in this store, overriding the [parent].
+	 */
+	val overridesParent: Boolean
+		get() = inheritedKeys.any { it in cachedPreferences }
+
+	/**
+	 * Remove this store's own values for the [inheritedKeys] so they follow the [parent] again, and save that.
+	 */
+	suspend fun resetToParent(): Boolean {
+		inheritedKeys.forEach { cachedPreferences.remove(it) }
+		return commit()
+	}
+
+	private fun lookup(key: String): String? =
+		cachedPreferences[key] ?: if (key in inheritedKeys) parent?.lookup(key) else null
+
 	override suspend fun commit(): Boolean {
 		if (displayPreferencesDto == null) return false
 
@@ -81,19 +120,19 @@ abstract class DisplayPreferencesStore(
 	}
 
 	override fun getInt(key: String, defaultValue: Int) =
-		cachedPreferences[key]?.toIntOrNull() ?: defaultValue
+		lookup(key)?.toIntOrNull() ?: defaultValue
 
 	override fun getLong(key: String, defaultValue: Long) =
-		cachedPreferences[key]?.toLongOrNull() ?: defaultValue
+		lookup(key)?.toLongOrNull() ?: defaultValue
 
 	override fun getFloat(key: String, defaultValue: Float) =
-		cachedPreferences[key]?.toFloatOrNull() ?: defaultValue
+		lookup(key)?.toFloatOrNull() ?: defaultValue
 
 	override fun getBool(key: String, defaultValue: Boolean) =
-		cachedPreferences[key]?.toBooleanStrictOrNull() ?: defaultValue
+		lookup(key)?.toBooleanStrictOrNull() ?: defaultValue
 
 	override fun getString(key: String, defaultValue: String) =
-		cachedPreferences[key] ?: defaultValue
+		lookup(key) ?: defaultValue
 
 	override fun setInt(key: String, value: Int) {
 		cachedPreferences[key] = value.toString()
@@ -120,7 +159,7 @@ abstract class DisplayPreferencesStore(
 	}
 
 	override fun <T : Enum<T>> getEnum(preference: Preference<T>): T {
-		val stringValue = cachedPreferences[preference.key]
+		val stringValue = lookup(preference.key)
 		return if (stringValue.isNullOrBlank()) preference.defaultValue
 		else preference.type.java.enumConstants?.find {
 			(it is PreferenceEnum && it.serializedName == stringValue) || it.name == stringValue
