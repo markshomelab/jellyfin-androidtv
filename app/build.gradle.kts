@@ -19,7 +19,8 @@ android {
 		// Release version
 		applicationId = namespace
 		versionName = project.getVersionName()
-		versionCode = getVersionCode(versionName!!)
+		// Fork builds can pass an explicit, ever-increasing version code (jellyfin.version.code)
+		versionCode = getProperty("jellyfin.version.code")?.toInt() ?: getVersionCode(versionName!!)
 	}
 
 	buildFeatures {
@@ -60,13 +61,19 @@ android {
 			isShrinkResources = true
 			proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
 
+			// Fork builds can use their own application id and name so they install next to the official app
+			val releaseIdSuffix = getProperty("release.application.id.suffix").orEmpty()
+			val releaseAppName = getProperty("release.app.name")
+			if (releaseIdSuffix.isNotEmpty()) applicationIdSuffix = releaseIdSuffix
+			val releaseAppId = namespace + releaseIdSuffix
+
 			// Set package names used in various XML files
-			resValue("string", "app_id", namespace!!)
-			resValue("string", "app_search_suggest_authority", "${namespace}.content")
-			resValue("string", "app_search_suggest_intent_data", "content://${namespace}.content/intent")
+			resValue("string", "app_id", releaseAppId)
+			resValue("string", "app_search_suggest_authority", "${releaseAppId}.content")
+			resValue("string", "app_search_suggest_intent_data", "content://${releaseAppId}.content/intent")
 
 			// Set flavored application name
-			resValue("string", "app_name", "@string/app_name_release")
+			resValue("string", "app_name", releaseAppName ?: "@string/app_name_release")
 
 			buildConfigField("boolean", "DEVELOPMENT", "false")
 
