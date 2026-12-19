@@ -44,6 +44,8 @@
     <string name="msg_recursive_shuffle_preparing_videos">Preparing videos…</string>
     <string name="msg_recursive_shuffle_progress">Gathering media to shuffle… %1$d found</string>
     <string name="msg_recursive_shuffle_count_failed">Shuffle could not look through this folder: %1$s</string>
+    <string name="lbl_open_containing_folder">Open the folder this is in</string>
+    <string name="msg_open_containing_folder_failed">Could not open the folder: %1$s</string>
     <string name="msg_recursive_shuffle_load_failed">Shuffle could not load the media: %1$s</string>
     <string name="lbl_play">Play</string>
     <string name="lbl_pause">Pause</string>

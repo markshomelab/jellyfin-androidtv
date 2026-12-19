@@ -106,6 +106,8 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
     private Presenter.ViewHolder mGridViewHolder;
     private BaseGridView mGridView;
     private int mSelectedPosition = -1;
+    // Item to focus once the grid has loaded, when opened from the photo player's folder button
+    private UUID mFocusItemId = null;
     private int mGridHeight = -1;
     private int mGridWidth = -1;
     private int mGridItemSpacingHorizontal = 0;
@@ -145,6 +147,14 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
 
         mFolder = Json.Default.decodeFromString(BaseItemDto.Companion.serializer(), getArguments().getString(Extras.Folder));
         mParentId = mFolder.getId();
+        String focusItemId = getArguments().getString(Extras.FocusItemId);
+        if (focusItemId != null && savedInstanceState == null) {
+            try {
+                mFocusItemId = UUID.fromString(focusItemId);
+            } catch (IllegalArgumentException e) {
+                Timber.w(e, "Invalid item id to focus");
+            }
+        }
         mainTitle = mFolder.getName();
         libraryPreferences = preferencesRepository.getValue().getLibraryPreferences(Objects.requireNonNull(mFolder.getDisplayPreferencesId()));
         mPosterSizeSetting = libraryPreferences.get(LibraryPreferences.Companion.getPosterSize());
@@ -695,6 +705,15 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
                 } else if (mGridView != null) {
                     mGridView.setFocusable(true);
                     mGridView.requestFocus();
+
+                    int focusIndex = mAdapter.takeFocusItemIndex();
+                    if (mFocusItemId != null) {
+                        mFocusItemId = null;
+                        if (focusIndex >= 0 && focusIndex < mAdapter.size()) {
+                            mSelectedPosition = focusIndex;
+                            mGridView.setSelectedPosition(focusIndex);
+                        }
+                    }
                 }
             }
         });
@@ -709,6 +728,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
         }
 
         mAdapter.setSortBy(getSortOption(libraryPreferences.get(LibraryPreferences.Companion.getSortBy())));
+        mAdapter.setFocusItemId(mFocusItemId);
         mAdapter.Retrieve();
     }
 

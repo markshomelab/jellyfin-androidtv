@@ -101,6 +101,10 @@ public class ItemRowAdapter extends MutableObjectAdapter<Object> {
     private List<UUID> randomOrderIds = null;
     private GetItemsRequest randomOrderQuery = null;
 
+    // Item to show focused after the next full retrieval (see ItemRowAdapterHelper.retrieveItems)
+    private UUID focusItemId = null;
+    private int focusItemIndex = -1;
+
     private final Object currentlyRetrievingSemaphore = new Object();
     private boolean currentlyRetrieving = false;
 
@@ -368,6 +372,32 @@ public class ItemRowAdapter extends MutableObjectAdapter<Object> {
 
     public void setStableRandomOrder(boolean value) {
         stableRandomOrder = value;
+    }
+
+    public UUID getFocusItemId() {
+        return focusItemId;
+    }
+
+    /**
+     * Make the next full retrieval load at least up to the item [id] and remember its position, which
+     * {@link #takeFocusItemIndex()} returns once the retrieval finished.
+     */
+    public void setFocusItemId(UUID id) {
+        focusItemId = id;
+    }
+
+    public void setFocusItemIndex(int index) {
+        focusItemIndex = index;
+    }
+
+    /**
+     * Position of the item requested with {@link #setFocusItemId(UUID)}, or -1 when it was not found. Returns the
+     * position only once.
+     */
+    public int takeFocusItemIndex() {
+        int index = focusItemIndex;
+        focusItemIndex = -1;
+        return index;
     }
 
     public List<UUID> getRandomOrderIds() {

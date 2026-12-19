@@ -45,6 +45,15 @@ object Destinations {
 			putString(Extras.IncludeType, includeType)
 		}
 
+	/**
+	 * Library grid for the folder [item] that opens with [focusItemId] focused, scrolling to it if needed.
+	 */
+	fun libraryBrowserFocused(item: BaseItemDto, focusItemId: UUID) =
+		fragmentDestination<BrowseGridFragment> {
+			putString(Extras.Folder, Json.encodeToString(item))
+			putString(Extras.FocusItemId, focusItemId.toString())
+		}
+
 	// TODO only pass item id instead of complete JSON to browsing destinations
 	fun librarySmartScreen(item: BaseItemDto) = fragmentDestination<BrowseViewFragment> {
 		putString(Extras.Folder, Json.encodeToString(item))
