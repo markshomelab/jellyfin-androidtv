@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -42,7 +41,6 @@ import org.jellyfin.sdk.model.api.request.GetSeasonsRequest
 import org.jellyfin.sdk.model.api.request.GetSimilarItemsRequest
 import org.jellyfin.sdk.model.api.request.GetUpcomingEpisodesRequest
 import timber.log.Timber
-import java.util.UUID
 import kotlin.math.min
 
 fun <T : Any> ItemRowAdapter.setItems(
@@ -574,24 +572,11 @@ fun ItemRowAdapter.retrieveItems(
 
 	ProcessLifecycleOwner.get().lifecycleScope.launch {
 		runCatching {
-			// To open with an item focused, load every item up to it in the first request, because the grid can't
-			// have gaps before the focused item
-			var limit = batchSize
-			val focusId = getFocusItemId()
-			if (focusId != null && startIndex == 0) {
-				setFocusItemId(null)
-				val index = findItemIndex(api, query, focusId)
-				if (index >= 0) {
-					limit = (index / batchSize + 1) * batchSize
-					setFocusItemIndex(index)
-				}
-			}
-
 			val response = withContext(Dispatchers.IO) {
 				api.itemsApi.getItems(
 					query.copy(
 						startIndex = startIndex,
-						limit = limit,
+						limit = batchSize,
 					)
 				).content
 			}
@@ -614,29 +599,6 @@ fun ItemRowAdapter.retrieveItems(
 			onFailure = { error -> notifyRetrieveFinished(error as? Exception) }
 		)
 	}
-}
-
-/**
- * Position of [itemId] among all items matching [query] in its sort order, or -1 when it is not there. Asks only for
- * the IDs, which is quick even for folders with thousands of items.
- */
-private suspend fun findItemIndex(api: ApiClient, query: GetItemsRequest, itemId: UUID): Int = runCatching {
-	withContext(Dispatchers.IO) {
-		api.itemsApi.getItems(
-			query.copy(
-				startIndex = null,
-				limit = null,
-				fields = null,
-				enableImages = false,
-				enableUserData = false,
-				enableTotalRecordCount = false,
-			)
-		).content.items.indexOfFirst { it.id == itemId }
-	}
-}.getOrElse { error ->
-	if (error is CancellationException) throw error
-	Timber.w(error, "Unable to find the position of the item to focus")
-	-1
 }
 
 /**
@@ -675,17 +637,6 @@ private fun ItemRowAdapter.retrieveItemsInStableRandomOrder(
 				}.shuffled()
 				setRandomOrderIds(ids)
 				setRandomOrderQuery(orderQuery)
-			}
-
-			// Put the item to focus first, so it can be shown right away and the rest stays shuffled
-			val focusId = getFocusItemId()
-			if (focusId != null && startIndex == 0) {
-				setFocusItemId(null)
-				if (focusId in ids) {
-					ids = listOf(focusId) + ids.filterNot { it == focusId }
-					setRandomOrderIds(ids)
-					setFocusItemIndex(0)
-				}
 			}
 
 			val pageIds = ids.drop(startIndex).take(batchSize)

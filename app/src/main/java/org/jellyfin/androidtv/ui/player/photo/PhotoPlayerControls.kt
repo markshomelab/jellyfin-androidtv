@@ -30,7 +30,6 @@ import kotlinx.coroutines.launch
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.ui.base.Icon
 import org.jellyfin.androidtv.ui.base.button.IconButton
-import org.jellyfin.androidtv.preference.PreferencesRepository
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.model.api.BaseItemDto
@@ -164,14 +163,12 @@ private fun FolderButton(
 }
 
 /**
- * Pauses the slideshow and opens the folder that holds the given item, with that item focused. Back returns to the
- * paused slideshow.
+ * Pauses the slideshow and opens the folder that holds the given item. Back returns to the paused slideshow.
  */
 @Composable
 private fun rememberOpenContainingFolder(): (BaseItemDto) -> Unit {
 	val viewModel = koinViewModel<PhotoPlayerViewModel>()
 	val api = koinInject<ApiClient>()
-	val preferencesRepository = koinInject<PreferencesRepository>()
 	val navigationRepository = koinInject<NavigationRepository>()
 	val context = LocalContext.current
 	val scope = rememberCoroutineScope()
@@ -183,7 +180,7 @@ private fun rememberOpenContainingFolder(): (BaseItemDto) -> Unit {
 			viewModel.stopPresentation()
 			scope.launch {
 				try {
-					val destination = getContainingFolderDestination(api, preferencesRepository, item)
+					val destination = getContainingFolderDestination(api, item)
 					navigationRepository.navigate(destination)
 				} catch (err: CancellationException) {
 					throw err
