@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.ui.base.Icon
@@ -42,7 +44,7 @@ fun PhotoPlayerControls() {
 	val viewModel = koinViewModel<PhotoPlayerViewModel>()
 	val presentationActive by viewModel.presentationActive.collectAsState()
 	val currentItem by viewModel.currentItem.collectAsState()
-	val openContainingFolder = rememberOpenContainingFolder()
+	val openContainingFolder = rememberOpenContainingFolder(currentItem)
 
 	Box(
 		modifier = Modifier
@@ -75,9 +77,9 @@ fun PhotoPlayerControls() {
 			horizontalArrangement = Arrangement.spacedBy(12.dp),
 			modifier = Modifier.align(Alignment.CenterEnd),
 		) {
-			currentItem?.let { item ->
+			if (openContainingFolder != null) {
 				FolderButton(
-					onClick = { openContainingFolder(item) },
+					onClick = openContainingFolder,
 				)
 			}
 
@@ -163,10 +165,13 @@ private fun FolderButton(
 }
 
 /**
- * Pauses the slideshow and opens the folder that holds the given item. Back returns to the paused slideshow.
+ * Pauses the slideshow and opens the folder that holds [item]. Back returns to the paused slideshow.
+ *
+ * The folder is looked up as soon as the controls are shown for an item, so by the time the user has moved to the
+ * button and pressed it, the folder can open right away instead of waiting for the server.
  */
 @Composable
-private fun rememberOpenContainingFolder(): (BaseItemDto) -> Unit {
+private fun rememberOpenContainingFolder(item: BaseItemDto?): (() -> Unit)? {
 	val viewModel = koinViewModel<PhotoPlayerViewModel>()
 	val api = koinInject<ApiClient>()
 	val navigationRepository = koinInject<NavigationRepository>()
@@ -174,13 +179,25 @@ private fun rememberOpenContainingFolder(): (BaseItemDto) -> Unit {
 	val scope = rememberCoroutineScope()
 	var opening by remember { mutableStateOf(false) }
 
-	return { item ->
+	val lookup = remember(item?.id) {
+		// Failures are kept in the result so they can't cancel the scope; the click tries again
+		item?.let { scope.async { runCatching { getContainingFolderDestination(api, it) } } }
+	}
+	DisposableEffect(lookup) {
+		onDispose { lookup?.cancel() }
+	}
+
+	if (item == null || lookup == null) return null
+	return {
 		if (!opening) {
 			opening = true
 			viewModel.stopPresentation()
 			scope.launch {
 				try {
-					val destination = getContainingFolderDestination(api, item)
+					val destination = lookup.await().getOrElse { error ->
+						if (error is CancellationException) throw error
+						getContainingFolderDestination(api, item)
+					}
 					navigationRepository.navigate(destination)
 				} catch (err: CancellationException) {
 					throw err
