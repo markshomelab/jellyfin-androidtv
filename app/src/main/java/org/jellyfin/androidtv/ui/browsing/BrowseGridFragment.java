@@ -45,6 +45,7 @@ import org.jellyfin.androidtv.databinding.HorizontalGridBrowseBinding;
 import org.jellyfin.androidtv.databinding.PopupEmptyBinding;
 import org.jellyfin.androidtv.preference.LibraryPreferences;
 import org.jellyfin.androidtv.preference.PreferencesRepository;
+import org.jellyfin.androidtv.ui.player.photo.FolderOpeningNotice;
 import org.jellyfin.androidtv.ui.AlphaPickerView;
 import org.jellyfin.androidtv.ui.itemhandling.BaseRowItem;
 import org.jellyfin.androidtv.ui.itemhandling.ItemLauncher;
@@ -677,6 +678,8 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
             @Override
             public void onResponse() {
                 if (!isActive()) return;
+                // Take away the slideshow's "Opening folder" message once the grid has its items
+                FolderOpeningNotice.finished();
                 setStatusText(mFolder.getName());
                 if (mCurrentItem == null) { // don't mess-up pos via loadMoreItemsIfNeeded
                     setItem(null);

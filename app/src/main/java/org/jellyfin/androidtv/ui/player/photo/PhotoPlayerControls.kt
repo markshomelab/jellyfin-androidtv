@@ -181,7 +181,7 @@ private fun rememberOpenContainingFolder(item: BaseItemDto?): (() -> Unit)? {
 
 	val lookup = remember(item?.id) {
 		// Failures are kept in the result so they can't cancel the scope; the click tries again
-		item?.let { scope.async { runCatching { getContainingFolderDestination(api, it) } } }
+		item?.let { scope.async { runCatching { getContainingFolder(api, it) } } }
 	}
 	DisposableEffect(lookup) {
 		onDispose { lookup?.cancel() }
@@ -192,16 +192,20 @@ private fun rememberOpenContainingFolder(item: BaseItemDto?): (() -> Unit)? {
 		if (!opening) {
 			opening = true
 			viewModel.stopPresentation()
+			var folderName: String? = null
+			FolderOpeningNotice.start(context) { folderName }
 			scope.launch {
 				try {
-					val destination = lookup.await().getOrElse { error ->
+					val folder = lookup.await().getOrElse { error ->
 						if (error is CancellationException) throw error
-						getContainingFolderDestination(api, item)
+						getContainingFolder(api, item)
 					}
-					navigationRepository.navigate(destination)
+					folderName = folder.name
+					navigationRepository.navigate(folder.destination)
 				} catch (err: CancellationException) {
 					throw err
 				} catch (err: Exception) {
+					FolderOpeningNotice.finished()
 					Timber.e(err, "Unable to open the folder of ${item.id}")
 					Toast.makeText(
 						context,
