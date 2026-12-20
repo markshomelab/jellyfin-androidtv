@@ -1,7 +1,10 @@
 package org.jellyfin.androidtv.ui.player.photo
 
+import android.content.Context
+import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -12,8 +15,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.jellyfin.androidtv.data.repository.ItemRepository
+import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.preference.UserPreferences
+import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.api.client.extensions.userLibraryApi
@@ -26,10 +30,12 @@ import org.jellyfin.sdk.model.extensions.ticks
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import timber.log.Timber
 
 class PhotoPlayerViewModel(
 	private val api: ApiClient,
 	private val userPreferences: UserPreferences,
+	private val navigationRepository: NavigationRepository,
 ) : ViewModel() {
 	private var album: PhotoAlbum = ListPhotoAlbum(emptyList())
 	private var albumIndex = -1
@@ -52,7 +58,7 @@ class PhotoPlayerViewModel(
 			api.itemsApi.getItems(
 				parentId = itemResponse.parentId,
 				includeItemTypes = setOf(BaseItemKind.PHOTO),
-				fields = ItemRepository.itemFields,
+				fields = photoPlayerItemFields,
 				sortBy = sortBy,
 				sortOrder = listOf(sortOrder),
 			).content
@@ -190,6 +196,43 @@ class PhotoPlayerViewModel(
 	fun togglePresentation() {
 		if (presentationActive.value) stopPresentation()
 		else startPresentation()
+	}
+
+	// Folder button
+
+	private var folderJob: Job? = null
+
+	/**
+	 * Pause the slideshow and open the folder that holds the current item. Back returns to the paused slideshow.
+	 *
+	 * Runs in the view model, not in the controls, so it keeps going when the controls hide themselves.
+	 */
+	fun openContainingFolder(context: Context) {
+		val item = currentItem.value ?: return
+		if (folderJob?.isActive == true) return
+
+		val appContext = context.applicationContext
+		stopPresentation()
+		var folderName: String? = null
+		FolderOpeningNotice.start(appContext) { folderName }
+		folderJob = viewModelScope.launch {
+			try {
+				val folder = getContainingFolder(api, item)
+				folderName = folder.name
+				navigationRepository.navigate(folder.destination)
+			} catch (err: CancellationException) {
+				FolderOpeningNotice.finished()
+				throw err
+			} catch (err: Exception) {
+				FolderOpeningNotice.finished()
+				Timber.e(err, "Unable to open the folder of ${item.id}")
+				Toast.makeText(
+					appContext,
+					appContext.getString(R.string.msg_open_containing_folder_failed, err.message ?: err.javaClass.simpleName),
+					Toast.LENGTH_LONG,
+				).show()
+			}
+		}
 	}
 
 	fun setSettingsVisible(visible: Boolean) {

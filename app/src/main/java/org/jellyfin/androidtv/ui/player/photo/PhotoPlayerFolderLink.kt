@@ -17,6 +17,7 @@ import org.jellyfin.androidtv.util.sdk.compat.copyWithDisplayPreferencesId
 import org.jellyfin.androidtv.util.sdk.compat.getFolderDisplayPreferencesId
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.libraryApi
+import org.jellyfin.sdk.api.client.extensions.userLibraryApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 
@@ -33,11 +34,13 @@ suspend fun getContainingFolder(
 	api: ApiClient,
 	item: BaseItemDto,
 ): ContainingFolder {
-	// Slideshow items are loaded without their parent ID, so ask the server for the item's folders (nearest first).
-	// This is one request that returns the folder itself, ready to open.
+	val parentId = item.parentId
 	val folder = withContext(Dispatchers.IO) {
-		api.libraryApi.getAncestors(itemId = item.id).content
-	}.firstOrNull() ?: error("The server did not return a folder")
+		// Slideshow items come with their parent ID (photoPlayerItemFields), so this is one small request
+		if (parentId != null) api.userLibraryApi.getItem(itemId = parentId).content
+		// Fallback for an item without it: the item's folders, nearest first (slower, returns every folder up to the library)
+		else api.libraryApi.getAncestors(itemId = item.id).content.firstOrNull() ?: error("The server did not return a folder")
+	}
 
 	// Library roots open like from the home screen, subfolders like from a library grid (ItemLauncher)
 	if (folder.type == BaseItemKind.COLLECTION_FOLDER || folder.type == BaseItemKind.USER_VIEW) {

@@ -9,6 +9,7 @@ import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.ItemFilter
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.MediaType
@@ -90,7 +91,7 @@ class IdListPhotoAlbum(
 
 	override suspend fun fetch(index: Int) = api.itemsApi.getItems(
 		ids = listOf(ids[index]),
-		fields = ItemRepository.itemFields,
+		fields = photoPlayerItemFields,
 		enableTotalRecordCount = false,
 	).content.items.firstOrNull()
 }
@@ -140,11 +141,17 @@ class LibraryShufflePhotoAlbum(
 			sortOrder = listOf(SortOrder.ASCENDING, SortOrder.ASCENDING),
 			startIndex = offset,
 			limit = 1,
-			fields = ItemRepository.itemFields,
+			fields = photoPlayerItemFields,
 			enableTotalRecordCount = false,
 		).content.items.firstOrNull()
 	}
 }
+
+/**
+ * The usual item details plus the parent (folder) ID, which the folder button needs. The server leaves the parent ID
+ * out unless it is asked for.
+ */
+val photoPlayerItemFields = ItemRepository.itemFields + ItemFields.PARENT_ID
 
 /**
  * Videos and songs, which the photo player plays through instead of showing for a fixed time.
