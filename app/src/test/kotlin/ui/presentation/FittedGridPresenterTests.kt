@@ -35,7 +35,10 @@ import kotlin.random.Random
 @Config(sdk = [34], application = Application::class, qualifiers = "w960dp-h540dp-land-xhdpi")
 class FittedGridPresenterTests {
 	private class PlainPresenter : Presenter() {
+		var created = 0
+
 		override fun onCreateViewHolder(parent: ViewGroup) = ViewHolder(View(parent.context).apply {
+			created++
 			isFocusable = true
 			isFocusableInTouchMode = true
 		})
@@ -45,18 +48,17 @@ class FittedGridPresenterTests {
 	}
 
 	private val random = Random(5)
-	private val items = MutableObjectAdapter<BaseRowItem>(PlainPresenter())
+	private val cards = PlainPresenter()
+	private val items = MutableObjectAdapter<BaseRowItem>(cards)
 	private lateinit var grid: VerticalGridView
 
-	private fun addItems(count: Int) = repeat(count) {
+	private fun addItems(count: Int) = items.addAll(List(count) {
 		val ratio = listOf(2.0 / 3, 1.0, 4.0 / 3, 3.0 / 2, 16.0 / 9, 6.0).random(random)
-		items.add(
-			BaseItemDtoBaseRowItem(
-				BaseItemDto(id = UUID.randomUUID(), type = BaseItemKind.PHOTO, mediaType = MediaType.PHOTO, primaryImageAspectRatio = ratio),
-				staticHeight = true,
-			)
+		BaseItemDtoBaseRowItem(
+			BaseItemDto(id = UUID.randomUUID(), type = BaseItemKind.PHOTO, mediaType = MediaType.PHOTO, primaryImageAspectRatio = ratio),
+			staticHeight = true,
 		)
-	}
+	})
 
 	private fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
 
@@ -141,6 +143,9 @@ class FittedGridPresenterTests {
 		checkVisibleRows()
 		grid.getChildAdapterPosition(grid.findFocus()) shouldBe grid.selectedPosition
 		grid.selectedPosition shouldBeGreaterThan 300
+		// Cards are reused instead of created for each row
+		println("Created ${cards.created} cards to reach item ${grid.selectedPosition}")
+		cards.created shouldBeLessThanOrEqual 90
 	}
 
 	@Test

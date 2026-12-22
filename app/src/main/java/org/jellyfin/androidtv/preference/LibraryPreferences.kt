@@ -24,8 +24,8 @@ class LibraryPreferences(
 	companion object {
 		val posterSize = enumPreference("PosterSize", PosterSize.MED)
 		val imageType = enumPreference("ImageType", ImageType.POSTER)
-		val gridDirection = enumPreference("GridDirection", GridDirection.HORIZONTAL)
-		val fitRows = booleanPreference("FitRows", false)
+		val gridDirection = enumPreference("GridDirection", GridDirection.VERTICAL)
+		val fitRows = booleanPreference("FitRows", true)
 		val enableSmartScreen = booleanPreference("SmartScreen", false)
 
 		// Filters

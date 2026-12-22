@@ -49,6 +49,13 @@ fun <T : Any> ItemRowAdapter.setItems(
 ) {
 	Timber.i("Creating items from $itemsLoaded existing and ${items.size} new, adapter size is ${size()}")
 
+	// Loading the next page only adds items, there is no need to compare it with everything that is already loaded
+	if (itemsLoaded > 0 && itemsLoaded == size()) {
+		addAll(items.mapIndexedNotNull { index, item -> transform(item, itemsLoaded + index) })
+		itemsLoaded = size()
+		return
+	}
+
 	val allItems = buildList {
 		// Add current items before loaded items
 		repeat(itemsLoaded) {

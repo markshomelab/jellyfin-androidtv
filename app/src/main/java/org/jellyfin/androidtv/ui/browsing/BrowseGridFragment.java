@@ -644,8 +644,8 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
 
     private void buildAdapter() {
         if (mGridPresenter instanceof FittedGridPresenter) {
-            // The grid decides the size, use a slightly larger height so images stay sharp in rows that are stretched
-            mCardPresenter = new CardPresenter(false, mImageType, (int) Math.round(mCardHeight * 1.2), true, true);
+            // The grid decides the size, the height is only used to request images
+            mCardPresenter = new CardPresenter(false, mImageType, mCardHeight, true, true);
         } else {
             mCardPresenter = new CardPresenter(false, mImageType, mCardHeight, true);
         }
@@ -1001,7 +1001,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
                 mHandler.postDelayed(mDelayedSetItem, VIEW_SELECT_UPDATE_DELAY);
 
                 if (!determiningPosterSize)
-                    mAdapter.loadMoreItemsIfNeeded(mAdapter.indexOf(mCurrentItem));
+                    mAdapter.loadMoreItemsIfNeeded(mGridView.getSelectedPosition());
             }
         }
     }

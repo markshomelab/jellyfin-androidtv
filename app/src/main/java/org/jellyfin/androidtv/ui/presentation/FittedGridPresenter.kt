@@ -23,7 +23,7 @@ import kotlin.math.roundToInt
 /**
  * A vertical grid where each row holds as many pictures as fit the width of the screen, based on the shape of the pictures.
  *
- * The leanback grid gets one column per pixel and each picture spans the columns it needs, see [FittedRowPlan] for the calculation.
+ * The leanback grid gets many narrow columns and each picture spans the columns it needs, see [FittedRowPlan] for the calculation.
  */
 class FittedGridPresenter : VerticalGridPresenter(FocusHighlight.ZOOM_FACTOR_LARGE, false) {
 	private var layout: FittedGridLayout? = null
@@ -39,26 +39,29 @@ class FittedGridPresenter : VerticalGridPresenter(FocusHighlight.ZOOM_FACTOR_LAR
 		val resources = gridView.resources
 		val density = resources.displayMetrics.density
 		val targetHeight = (cardHeight * density).roundToInt()
-		// Half of the gap is added to both sides of a picture, so it needs to be an even number
-		val halfGap = (targetHeight * GAP_PCT / 2).roundToInt().coerceAtLeast((MIN_GAP_DP * density / 2).roundToInt())
-		val gap = halfGap * 2
-		val sidePadding = (SIDE_PADDING_DP * density).roundToInt()
-		val rowWidth = resources.displayMetrics.widthPixels - sidePadding * 2
+		val gap = roundToColumns(maxOf(targetHeight * GAP_PCT, MIN_GAP_DP * density))
+		// Half of the gap is added to both sides of a picture
+		val halfGap = gap / 2
+		val screenWidth = resources.displayMetrics.widthPixels
+		val rowWidth = roundToColumns(screenWidth - SIDE_PADDING_DP * density * 2)
+		val sidePadding = (screenWidth - rowWidth) / 2
 
 		// The focused picture grows in all directions, limit the width so it stays inside the padding
 		val growth = (resources.getFraction(R.fraction.card_scale_focus, 1, 1) - 1f).coerceAtLeast(0.01f)
 		val maxItemWidth = (sidePadding * 2 / growth).toInt().coerceAtMost(rowWidth)
 
-		val plan = FittedRowPlan(rowWidth, gap, targetHeight, maxItemWidth)
+		val plan = FittedRowPlan(rowWidth, gap, targetHeight, maxItemWidth, COLUMN_WIDTH)
 
-		gridView.setNumColumns(rowWidth + gap)
-		gridView.setColumnWidth(1)
+		gridView.setNumColumns((rowWidth + gap) / COLUMN_WIDTH)
+		gridView.setColumnWidth(COLUMN_WIDTH)
 		gridView.horizontalSpacing = 0
 		gridView.verticalSpacing = gap
 		val verticalPadding = (targetHeight * growth).roundToInt()
 		gridView.setPadding(sidePadding - halfGap, verticalPadding, sidePadding - halfGap, verticalPadding)
 		// Keep the next row ready so moving down doesn't need to wait for it
 		gridView.extraLayoutSpace = targetHeight + gap
+		// A row can have a lot more pictures than the 5 views that are kept for reuse by default, creating views is slow
+		gridView.recycledViewPool.setMaxRecycledViews(0, MAX_RECYCLED_VIEWS)
 		while (gridView.itemDecorationCount > 0) gridView.removeItemDecorationAt(0)
 		gridView.addItemDecoration(object : RecyclerView.ItemDecoration() {
 			override fun getItemOffsets(outRect: Rect, view: View, parent: RecyclerView, state: RecyclerView.State) =
@@ -76,6 +79,8 @@ class FittedGridPresenter : VerticalGridPresenter(FocusHighlight.ZOOM_FACTOR_LAR
 	override fun onUnbindViewHolder(viewHolder: Presenter.ViewHolder) {
 		layout?.release()
 	}
+
+	private fun roundToColumns(value: Float) = (value / COLUMN_WIDTH).roundToInt() * COLUMN_WIDTH
 
 	private inner class FittedGridLayout(
 		private val gridView: VerticalGridView,
@@ -205,12 +210,12 @@ class FittedGridPresenter : VerticalGridPresenter(FocusHighlight.ZOOM_FACTOR_LAR
 			private val spanSizeLookup = object : LeanbackSpanSizeLookup() {
 				override fun getSpanSize(position: Int): Int {
 					val plan = updatedPlan()
-					return if (position in 0 until plan.itemCount) plan.widthOf(position) + plan.gap else FILL_ALL_SPANS
+					return if (position in 0 until plan.itemCount) (plan.widthOf(position) + plan.gap) / COLUMN_WIDTH else FILL_ALL_SPANS
 				}
 
 				override fun getSpanIndex(position: Int, spanCount: Int): Int {
 					val plan = updatedPlan()
-					return if (position in 0 until plan.itemCount) plan.startOf(position) else 0
+					return if (position in 0 until plan.itemCount) plan.startOf(position) / COLUMN_WIDTH else 0
 				}
 
 				override fun getSpanGroupIndex(adapterPosition: Int, spanCount: Int): Int {
@@ -242,6 +247,9 @@ class FittedGridPresenter : VerticalGridPresenter(FocusHighlight.ZOOM_FACTOR_LAR
 	}
 
 	companion object {
+		/** Width of a grid column in pixels. Pictures are cropped by at most this amount to line up with the columns. */
+		private const val COLUMN_WIDTH = 4
+		private const val MAX_RECYCLED_VIEWS = 40
 		private const val SIDE_PADDING_DP = 48
 		private const val MIN_GAP_DP = 6
 		private const val GAP_PCT = 0.08f

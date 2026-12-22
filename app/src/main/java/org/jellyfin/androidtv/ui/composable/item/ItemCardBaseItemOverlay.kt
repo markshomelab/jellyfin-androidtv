@@ -152,6 +152,9 @@ private fun ProgressIndicator(
 	item: BaseItemDto,
 	modifier: Modifier = Modifier,
 ) {
+	// These never have progress, avoid observing the player for each of them
+	if (item.type == BaseItemKind.PHOTO || item.isFolder == true) return
+
 	val playbackManager = koinInject<PlaybackManager>()
 	val playState by playbackManager.state.playState.collectAsState()
 	val currentQueueEntry by rememberQueueEntry(playbackManager)

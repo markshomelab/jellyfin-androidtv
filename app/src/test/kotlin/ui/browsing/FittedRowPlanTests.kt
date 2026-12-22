@@ -56,6 +56,21 @@ class FittedRowPlanTests : FunSpec({
 		perRow.getValue(plan.rowCount - 2) shouldBe 5
 	}
 
+	test("Pictures line up with the grid columns") {
+		val random = Random(3)
+		val ratios = List(1000) { shapes.random(random) }
+		val plan = FittedRowPlan(1728, 16, 224, 1280, step = 4).apply { update(0, ratios.size) { ratios[it] } }
+
+		for (position in ratios.indices) {
+			plan.startOf(position) % 4 shouldBe 0
+			plan.widthOf(position) % 4 shouldBe 0
+			plan.startOf(position) + plan.widthOf(position) shouldBeLessThanOrEqual 1728
+			if (position > 0 && plan.rowOf(position) == plan.rowOf(position - 1)) {
+				plan.startOf(position) shouldBe plan.startOf(position - 1) + plan.widthOf(position - 1) + 16
+			}
+		}
+	}
+
 	test("An incomplete last row is not stretched") {
 		val plan = plan(listOf(1f, 1f))
 		plan.heightOf(0) shouldBe 224

@@ -126,7 +126,8 @@ class CardPresenter @JvmOverloads constructor(
 		}
 
 		fun unbind() {
-			_item.value = null
+			// Fitted grids reuse a lot of cards, keeping the content avoids building it from scratch for the next item
+			if (!fillParent) _item.value = null
 			_focused.value = false
 		}
 	}
@@ -333,6 +334,8 @@ private fun CardViewHolderContent(
 						blurHash = image.blurHash,
 						aspectRatio = aspectRatio,
 						scaleType = displayConfig.scaleType ?: ImageView.ScaleType.CENTER_CROP,
+						blurHashResolution = if (fillParent) 16 else 32,
+						clearPrevious = fillParent,
 						modifier = Modifier
 							.fillMaxSize()
 					)

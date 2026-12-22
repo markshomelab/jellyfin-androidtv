@@ -30,6 +30,7 @@ fun AsyncImage(
 	aspectRatio: Float = 1f,
 	blurHashResolution: Int = 32,
 	scaleType: ImageView.ScaleType? = null,
+	clearPrevious: Boolean = false,
 ) {
 	// Only the important properties are added to AsyncImageState
 	var state by remember { mutableStateOf<AsyncImageState?>(null) }
@@ -53,6 +54,7 @@ fun AsyncImage(
 					placeholder = placeholder,
 					aspectRatio = aspectRatio.toDouble(),
 					blurHashResolution = blurHashResolution,
+					clearPrevious = clearPrevious,
 				)
 			}
 		},

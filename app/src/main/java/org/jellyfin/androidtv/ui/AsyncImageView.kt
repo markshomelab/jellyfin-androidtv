@@ -18,6 +18,7 @@ import coil3.request.crossfade
 import coil3.request.target
 import coil3.request.transformations
 import coil3.transform.CircleCropTransformation
+import coil3.util.CoilUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -59,16 +60,36 @@ class AsyncImageView @JvmOverloads constructor(
 	/**
 	 * Load an image from the network using [url]. When the [url] is null or returns a bad response
 	 * the [placeholder] is shown. A [blurHash] is shown while loading the image. An aspect ratio is
-	 * required when using a BlurHash or the sizing will be incorrect.
+	 * required when using a BlurHash or the sizing will be incorrect. Use [clearPrevious] to directly
+	 * remove the previous image when this view is reused for something else.
 	 */
+	@JvmOverloads
 	fun load(
 		url: String? = null,
 		blurHash: String? = null,
 		placeholder: Drawable? = null,
 		aspectRatio: Double = 1.0,
 		blurHashResolution: Int = 32,
-	) = doOnAttach {
+		clearPrevious: Boolean = false,
+	) {
 		// Cancel the previous load if still running
+		loadJob?.cancel()
+
+		if (clearPrevious) {
+			CoilUtils.dispose(this)
+			setImageDrawable(null)
+		}
+
+		doOnAttach { startLoad(url, blurHash, placeholder, aspectRatio, blurHashResolution) }
+	}
+
+	private fun startLoad(
+		url: String?,
+		blurHash: String?,
+		placeholder: Drawable?,
+		aspectRatio: Double,
+		blurHashResolution: Int,
+	) {
 		loadJob?.cancel()
 
 		loadJob = lifeCycleOwner?.lifecycleScope?.launch(Dispatchers.IO) {

@@ -14,12 +14,14 @@ import kotlin.math.roundToInt
  * @param gap Space between two pictures in a row
  * @param targetHeight Preferred row height
  * @param maxItemWidth Widest a single picture may get, wider pictures are cropped
+ * @param step Pictures start at and are as wide as a multiple of this value. The [rowWidth] and [gap] must be a multiple of it too
  */
 class FittedRowPlan(
 	val rowWidth: Int,
 	val gap: Int,
 	val targetHeight: Int,
 	val maxItemWidth: Int = rowWidth,
+	val step: Int = 1,
 ) {
 	private var ratios = FloatArray(0)
 	private var starts = IntArray(0)
@@ -100,16 +102,18 @@ class FittedRowPlan(
 		var edge = 0f
 		for (position in first until end) {
 			// Round the edges instead of the widths, so rounding differences don't add up over the row
-			val left = edge.roundToInt()
+			val left = roundToStep(edge)
 			edge += ratios[position] * height
 			starts[position] = left + gap * (position - first)
-			widths[position] = edge.roundToInt() - left
+			widths[position] = (roundToStep(edge) - left).coerceAtLeast(step)
 			rows[position] = rowCount
 		}
 		rowStarts.add(first)
 		rowHeights.add(height.roundToInt())
 		return end
 	}
+
+	private fun roundToStep(value: Float) = (value / step).roundToInt() * step
 
 	fun centerOf(position: Int) = starts[position] + widths[position] / 2
 
