@@ -76,7 +76,7 @@ class SavedPhotoTests {
 		}
 		.build()
 
-	private fun run(block: suspend () -> ImageResult): ImageResult {
+	private fun waitFor(block: suspend () -> ImageResult): ImageResult {
 		val job = CoroutineScope(Dispatchers.Default).async { block() }
 		for (attempt in 0 until 1000) {
 			shadowOf(Looper.getMainLooper()).idle()
@@ -86,7 +86,7 @@ class SavedPhotoTests {
 		return job.getCompleted()
 	}
 
-	private fun ImageLoader.load() = run { enqueue(request()).job.await() }
+	private fun ImageLoader.load() = waitFor { enqueue(request()).job.await() }
 	private fun request() = ImageRequest.Builder(context).data(url).build()
 
 	@Test
@@ -126,7 +126,7 @@ class SavedPhotoTests {
 		requests shouldBe 1
 
 		val loader = loader()
-		run { loader.loadWithRetry(request(), url) }.shouldBeInstanceOf<SuccessResult>()
+		waitFor { loader.loadWithRetry(request(), url) }.shouldBeInstanceOf<SuccessResult>()
 		requests shouldBe 2
 		loader().load().shouldBeInstanceOf<SuccessResult>()
 		requests shouldBe 2
@@ -136,7 +136,7 @@ class SavedPhotoTests {
 	fun givesUpAfterOneRetry() {
 		answer = ::notFound
 		val loader = loader()
-		run { loader.loadWithRetry(request(), url) }.shouldBeInstanceOf<ErrorResult>()
+		waitFor { loader.loadWithRetry(request(), url) }.shouldBeInstanceOf<ErrorResult>()
 		requests shouldBe 2
 	}
 }
