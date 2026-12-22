@@ -36,6 +36,8 @@ class StaleFocusTests {
 		screen = FrameLayout(activity)
 		screen.addView(card)
 		layout.addView(screen)
+		// Android only searches when there is something else to focus
+		layout.addView(View(activity).apply { isFocusableInTouchMode = true })
 		activity.setContentView(layout)
 		root = activity.window.decorView as ViewGroup
 		card.requestFocus() shouldBe true
