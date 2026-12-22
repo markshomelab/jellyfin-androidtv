@@ -39,30 +39,17 @@ jobs:
       - name: Show test results
         if: always()
         run: grep -h -A25 "Created .* cards\|<testsuite \|<testcase\|<failure" app/build/test-results/testDebugUnitTest/*.xml | cut -c1-300 | head -n 300 || true
-      - name: Assemble optimized APK
-        # Same optimizations as the production build, but installs as a separate app to compare the speed
-        env:
-          JELLYFIN_VERSION: 0.20.2-speedtest.${{ github.run_number }}
-          JELLYFIN_VERSION_CODE: ${{ github.run_number }}
-          RELEASE_APPLICATION_ID_SUFFIX: .speedtest
-          RELEASE_APP_NAME: Jellyfin Speed Test
-          KEYSTORE_FILE: ${{ github.workspace }}/.github/fork-debug.keystore
-          KEYSTORE_PASSWORD: android
-          SIGNING_KEY_ALIAS: androiddebugkey
-          SIGNING_KEY_PASSWORD: android
-        run: ./gradlew assembleRelease
       - name: Rename APK
         run: |
           mkdir -p out
           cp "$(find app/build/outputs/apk/debug -name '*.apk' | head -n1)" out/jellyfin-random-test.apk
-          cp "$(find app/build/outputs/apk/release -name '*.apk' | head -n1)" out/jellyfin-speed-test.apk
       - name: Publish test-build pre-release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete test-build --yes --cleanup-tag || true
-          gh release create test-build out/jellyfin-random-test.apk out/jellyfin-speed-test.apk \
+          gh release create test-build out/jellyfin-random-test.apk \
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "Test build (${GITHUB_REF_NAME})" \
-            --notes "Debug build of ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Installs alongside the official app as 'Jellyfin Debug' (debug) or 'Jellyfin Speed Test' (optimized)."
+            --notes "Debug build of ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Installs alongside the official app as 'Jellyfin Debug'."
