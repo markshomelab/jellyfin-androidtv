@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import org.jellyfin.androidtv.R
+import org.jellyfin.androidtv.constant.GridDirection
 import org.jellyfin.androidtv.data.repository.UserViewsRepository
 import org.jellyfin.androidtv.preference.LibraryPreferences
 import org.jellyfin.androidtv.ui.base.Text
@@ -38,6 +39,8 @@ fun SettingsLibrariesDisplayScreen(itemId: UUID, displayPreferencesId: String) {
 	var resetCount by remember { mutableIntStateOf(0) }
 
 	key(resetCount) {
+		val gridDirection by rememberPreference(libraryPreferences, LibraryPreferences.gridDirection)
+
 		SettingsColumn {
 			item {
 				ListSection(
@@ -79,8 +82,6 @@ fun SettingsLibrariesDisplayScreen(itemId: UUID, displayPreferencesId: String) {
 			}
 
 			item {
-				var gridDirection by rememberPreference(libraryPreferences, LibraryPreferences.gridDirection)
-
 				ListButton(
 					headingContent = { Text(stringResource(R.string.grid_direction)) },
 					captionContent = { Text(stringResource(gridDirection.nameRes)) },
@@ -91,6 +92,18 @@ fun SettingsLibrariesDisplayScreen(itemId: UUID, displayPreferencesId: String) {
 						)
 					},
 					modifier = Modifier.focusKey(Routes.LIBRARIES_DISPLAY_GRID)
+				)
+			}
+
+			if (gridDirection == GridDirection.VERTICAL) item {
+				var fitRows by rememberPreference(libraryPreferences, LibraryPreferences.fitRows)
+
+				ListButton(
+					headingContent = { Text(stringResource(R.string.fit_rows)) },
+					trailingContent = { Checkbox(checked = fitRows) },
+					captionContent = { Text(stringResource(R.string.fit_rows_description)) },
+					onClick = { fitRows = !fitRows },
+					modifier = Modifier.focusKey("fit_rows")
 				)
 			}
 

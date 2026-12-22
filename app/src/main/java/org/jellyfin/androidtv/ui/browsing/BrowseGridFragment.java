@@ -27,6 +27,7 @@ import androidx.leanback.widget.Presenter;
 import androidx.leanback.widget.Row;
 import androidx.leanback.widget.RowPresenter;
 import androidx.leanback.widget.VerticalGridPresenter;
+import androidx.leanback.widget.VerticalGridView;
 import androidx.lifecycle.Lifecycle;
 
 import org.jellyfin.androidtv.R;
@@ -45,12 +46,16 @@ import org.jellyfin.androidtv.databinding.HorizontalGridBrowseBinding;
 import org.jellyfin.androidtv.databinding.PopupEmptyBinding;
 import org.jellyfin.androidtv.preference.LibraryPreferences;
 import org.jellyfin.androidtv.preference.PreferencesRepository;
+import org.jellyfin.androidtv.ui.navigation.NavigationRepository;
+import org.jellyfin.androidtv.ui.player.photo.FolderOpeningNotice;
+import org.jellyfin.androidtv.ui.player.photo.GridPhotoOrderKt;
 import org.jellyfin.androidtv.ui.AlphaPickerView;
 import org.jellyfin.androidtv.ui.itemhandling.BaseRowItem;
 import org.jellyfin.androidtv.ui.itemhandling.ItemLauncher;
 import org.jellyfin.androidtv.ui.itemhandling.ItemRowAdapter;
 import org.jellyfin.androidtv.ui.itemhandling.ItemRowAdapterHelperKt;
 import org.jellyfin.androidtv.ui.presentation.CardPresenter;
+import org.jellyfin.androidtv.ui.presentation.FittedGridPresenter;
 import org.jellyfin.androidtv.ui.presentation.HorizontalGridPresenter;
 import org.jellyfin.androidtv.util.CoroutineUtils;
 import org.jellyfin.androidtv.util.ImageHelper;
@@ -117,6 +122,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
     private final Lazy<PreferencesRepository> preferencesRepository = inject(PreferencesRepository.class);
     private final Lazy<CustomMessageRepository> customMessageRepository = inject(CustomMessageRepository.class);
     private final Lazy<ItemLauncher> itemLauncher = inject(ItemLauncher.class);
+    private final Lazy<NavigationRepository> navigationRepository = inject(NavigationRepository.class);
     private final Lazy<KeyProcessor> keyProcessor = inject(KeyProcessor.class);
     private final Lazy<ApiClient> api = inject(ApiClient.class);
 
@@ -128,6 +134,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
     private final double CARD_SPACING_HORIZONTAL_BANNER_PCT = 0.5; // 50% allow horizontal card overlapping for banners, otherwise spacing is too large
     private final int VIEW_SELECT_UPDATE_DELAY = 250; // delay in ms until we update the top-row info for a selected item
 
+    private boolean mFitRows = false; // vertical grid only: fill each row with as many pictures as fit
     private boolean mDirty = true; // CardHeight, RowDef or GridSize changed
 
     @Override
@@ -150,10 +157,11 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
         mPosterSizeSetting = libraryPreferences.get(LibraryPreferences.Companion.getPosterSize());
         mImageType = libraryPreferences.get(LibraryPreferences.Companion.getImageType());
         mGridDirection = libraryPreferences.get(LibraryPreferences.Companion.getGridDirection());
+        mFitRows = libraryPreferences.get(LibraryPreferences.Companion.getFitRows());
         mCardFocusScale = getResources().getFraction(R.fraction.card_scale_focus, 1, 1);
 
         if (mGridDirection.equals(GridDirection.VERTICAL))
-            setGridPresenter(new VerticalGridPresenter(FocusHighlight.ZOOM_FACTOR_LARGE, false));
+            setGridPresenter(createVerticalGridPresenter());
         else
             setGridPresenter(new HorizontalGridPresenter());
 
@@ -211,6 +219,15 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
     @Override
     public boolean onKey(View v, int keyCode, KeyEvent event) {
         if (event.getAction() != KeyEvent.ACTION_UP) return false;
+
+        // Start the slideshow in the order of the grid when it is sorted by Random
+        boolean isPlayKey = keyCode == KeyEvent.KEYCODE_MEDIA_PLAY || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+        BaseItemDto item = mCurrentItem == null ? null : mCurrentItem.getBaseItem();
+        if (isPlayKey && item != null && item.getType() == BaseItemKind.PHOTO && mAdapter != null && ItemSortBy.RANDOM.equals(mAdapter.getSortBy())) {
+            navigationRepository.getValue().navigate(GridPhotoOrderKt.photoPlayerDestination(mAdapter, item.getId(), true));
+            return true;
+        }
+
         return keyProcessor.getValue().handleKey(keyCode, mCurrentItem, mActivity);
     }
 
@@ -237,6 +254,9 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
         }
         mGridView.setHorizontalSpacing(mGridItemSpacingHorizontal);
         mGridView.setVerticalSpacing(mGridItemSpacingVertical);
+        if (mGridPresenter instanceof FittedGridPresenter) {
+            ((FittedGridPresenter) mGridPresenter).configure((VerticalGridView) mGridView, mCardHeight, mImageType);
+        }
         mGridView.setFocusable(true);
         mGridView.setOnUnhandledKeyListener(event -> BrowseGridFragmentHelperKt.moveGridFocus(mGridView, event));
         binding.rowsFragment.removeAllViews();
@@ -246,6 +266,11 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
 
         // Focus the grid by default
         mGridView.requestFocus();
+    }
+
+    private VerticalGridPresenter createVerticalGridPresenter() {
+        if (mFitRows) return new FittedGridPresenter();
+        return new VerticalGridPresenter(FocusHighlight.ZOOM_FACTOR_LARGE, false);
     }
 
     private void updateAdapter() {
@@ -582,6 +607,15 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
         ImageType imageType = libraryPreferences.get(LibraryPreferences.Companion.getImageType());
         GridDirection gridDirection = libraryPreferences.get(LibraryPreferences.Companion.getGridDirection());
 
+        boolean fitRows = libraryPreferences.get(LibraryPreferences.Companion.getFitRows());
+
+        if (mFitRows != fitRows) {
+            mFitRows = fitRows;
+            mDirty = true;
+            // Force a new presenter below
+            mGridPresenter = null;
+        }
+
         if (mImageType != imageType || mPosterSizeSetting != posterSizeSetting || mGridDirection != gridDirection || mDirty) {
             determiningPosterSize = true;
 
@@ -590,7 +624,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
             mGridDirection = gridDirection;
 
             if (mGridDirection.equals(GridDirection.VERTICAL) && (mGridPresenter == null || !(mGridPresenter instanceof VerticalGridPresenter))) {
-                setGridPresenter(new VerticalGridPresenter(FocusHighlight.ZOOM_FACTOR_LARGE, false));
+                setGridPresenter(createVerticalGridPresenter());
             } else if (mGridDirection.equals(GridDirection.HORIZONTAL) && (mGridPresenter == null || !(mGridPresenter instanceof HorizontalGridPresenter))) {
                 setGridPresenter(new HorizontalGridPresenter());
             }
@@ -621,7 +655,12 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
     }
 
     private void buildAdapter() {
-        mCardPresenter = new CardPresenter(false, mImageType, mCardHeight, true);
+        if (mGridPresenter instanceof FittedGridPresenter) {
+            // The grid decides the size, the height is only used to request images
+            mCardPresenter = new CardPresenter(false, mImageType, mCardHeight, true, true);
+        } else {
+            mCardPresenter = new CardPresenter(false, mImageType, mCardHeight, true);
+        }
 
         Timber.d("buildAdapter cardHeight <%s> getCardWidthBy <%s> chunks <%s> type <%s>", mCardHeight, (int) getCardWidthBy(mCardHeight, mImageType, mFolder), mRowDef.getChunkSize(), mRowDef.getQueryType().toString());
 
@@ -677,6 +716,8 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
             @Override
             public void onResponse() {
                 if (!isActive()) return;
+                // Take away the slideshow's "Opening folder" message once the grid has its items
+                FolderOpeningNotice.finished();
                 setStatusText(mFolder.getName());
                 if (mCurrentItem == null) { // don't mess-up pos via loadMoreItemsIfNeeded
                     setItem(null);
@@ -972,7 +1013,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
                 mHandler.postDelayed(mDelayedSetItem, VIEW_SELECT_UPDATE_DELAY);
 
                 if (!determiningPosterSize)
-                    mAdapter.loadMoreItemsIfNeeded(mAdapter.indexOf(mCurrentItem));
+                    mAdapter.loadMoreItemsIfNeeded(mGridView.getSelectedPosition());
             }
         }
     }

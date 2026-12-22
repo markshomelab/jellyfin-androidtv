@@ -119,16 +119,19 @@ object Destinations {
 	// Playback
 	val nowPlaying = fragmentDestination<AudioNowPlayingFragment>()
 
+	@JvmOverloads
 	fun photoPlayer(
 		item: UUID,
 		autoPlay: Boolean,
 		albumSortBy: ItemSortBy?,
 		albumSortOrder: SortOrder?,
+		useGridOrder: Boolean = false,
 	) = fragmentDestination<PhotoPlayerFragment> {
 		putString(PhotoPlayerFragment.ARGUMENT_ITEM_ID, item.toString())
 		putString(PhotoPlayerFragment.ARGUMENT_ALBUM_SORT_BY, albumSortBy?.serialName)
 		putString(PhotoPlayerFragment.ARGUMENT_ALBUM_SORT_ORDER, albumSortOrder?.serialName)
 		putBoolean(PhotoPlayerFragment.ARGUMENT_AUTO_PLAY, autoPlay)
+		putBoolean(PhotoPlayerFragment.ARGUMENT_USE_GRID_ORDER, useGridOrder)
 	}
 
 	/** Shuffles every photo, video and song in a library, counted by the caller. */

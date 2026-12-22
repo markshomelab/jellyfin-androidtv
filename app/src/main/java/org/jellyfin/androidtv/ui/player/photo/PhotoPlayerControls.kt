@@ -17,6 +17,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onVisibilityChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
@@ -29,6 +30,8 @@ import org.koin.androidx.compose.koinViewModel
 fun PhotoPlayerControls() {
 	val viewModel = koinViewModel<PhotoPlayerViewModel>()
 	val presentationActive by viewModel.presentationActive.collectAsState()
+	val currentItem by viewModel.currentItem.collectAsState()
+	val context = LocalContext.current
 
 	Box(
 		modifier = Modifier
@@ -61,6 +64,12 @@ fun PhotoPlayerControls() {
 			horizontalArrangement = Arrangement.spacedBy(12.dp),
 			modifier = Modifier.align(Alignment.CenterEnd),
 		) {
+			if (currentItem != null) {
+				FolderButton(
+					onClick = { viewModel.openContainingFolder(context) },
+				)
+			}
+
 			SettingsButton(
 				onClick = { viewModel.setSettingsVisible(true) },
 			)
@@ -125,6 +134,20 @@ private fun PlayPauseButton(
 				)
 			}
 		}
+	}
+}
+
+@Composable
+private fun FolderButton(
+	onClick: () -> Unit,
+) {
+	IconButton(
+		onClick = onClick,
+	) {
+		Icon(
+			imageVector = ImageVector.vectorResource(R.drawable.ic_folder),
+			contentDescription = stringResource(R.string.lbl_open_containing_folder),
+		)
 	}
 }
 

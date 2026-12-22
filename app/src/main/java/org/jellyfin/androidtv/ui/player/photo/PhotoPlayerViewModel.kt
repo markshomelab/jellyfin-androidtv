@@ -1,7 +1,10 @@
 package org.jellyfin.androidtv.ui.player.photo
 
+import android.content.Context
+import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -12,8 +15,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.jellyfin.androidtv.data.repository.ItemRepository
+import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.preference.UserPreferences
+import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.api.client.extensions.userLibraryApi
@@ -26,10 +30,12 @@ import org.jellyfin.sdk.model.extensions.ticks
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import timber.log.Timber
 
 class PhotoPlayerViewModel(
 	private val api: ApiClient,
 	private val userPreferences: UserPreferences,
+	private val navigationRepository: NavigationRepository,
 ) : ViewModel() {
 	private var album: PhotoAlbum = ListPhotoAlbum(emptyList())
 	private var albumIndex = -1
@@ -38,27 +44,37 @@ class PhotoPlayerViewModel(
 	private val _currentItem = MutableStateFlow<BaseItemDto?>(null)
 	val currentItem = _currentItem.asStateFlow()
 
+	/** The item that is most likely shown next, so its picture can be loaded early. */
+	private val _nextItem = MutableStateFlow<BaseItemDto?>(null)
+	val nextItem = _nextItem.asStateFlow()
+	private var nextItemJob: Job? = null
+
 	private val _settingsVisible = MutableStateFlow(false)
 	val settingsVisible = _settingsVisible.asStateFlow()
 
-	suspend fun loadItem(id: UUID, sortBy: Collection<ItemSortBy>, sortOrder: SortOrder) {
+	/**
+	 * Show the photo [id] and step through the other photos in its folder, sorted by [sortBy] and [sortOrder] or, when
+	 * given, in the order of the grid it was opened from.
+	 */
+	suspend fun loadItem(id: UUID, sortBy: Collection<ItemSortBy>, sortOrder: SortOrder, gridOrder: GridPhotoOrder? = null) {
 		// Load requested item
 		val itemResponse = withContext(Dispatchers.IO) {
 			api.userLibraryApi.getItem(itemId = id).content
 		}
 		_currentItem.value = itemResponse
 
-		val albumResponse = withContext(Dispatchers.IO) {
-			api.itemsApi.getItems(
-				parentId = itemResponse.parentId,
-				includeItemTypes = setOf(BaseItemKind.PHOTO),
-				fields = ItemRepository.itemFields,
-				sortBy = sortBy,
-				sortOrder = listOf(sortOrder),
-			).content
-		}
-		album = ListPhotoAlbum(albumResponse.items)
-		albumIndex = albumResponse.items.indexOfFirst { it.id == id }
+		val photos = gridOrder?.let { loadGridPhotos(it) }?.takeIf { photos -> photos.any { it.id == id } }
+			?: withContext(Dispatchers.IO) {
+				api.itemsApi.getItems(
+					parentId = itemResponse.parentId,
+					includeItemTypes = setOf(BaseItemKind.PHOTO),
+					fields = photoPlayerItemFields,
+					sortBy = sortBy,
+					sortOrder = listOf(sortOrder),
+				).content.items
+			}
+		album = ListPhotoAlbum(photos)
+		albumIndex = photos.indexOfFirst { it.id == id }
 
 		// In some rare cases the album of the image might be empty when the
 		// files are considered invalid by the server
@@ -66,6 +82,21 @@ class PhotoPlayerViewModel(
 			album = ListPhotoAlbum(listOf(itemResponse))
 			albumIndex = 0
 		}
+
+		prepareNext(1)
+	}
+
+	private suspend fun loadGridPhotos(gridOrder: GridPhotoOrder) = withContext(Dispatchers.IO) {
+		val photos = api.itemsApi.getItems(
+			gridOrder.query.copy(
+				includeItemTypes = setOf(BaseItemKind.PHOTO),
+				fields = photoPlayerItemFields,
+				sortBy = setOf(ItemSortBy.SORT_NAME),
+				sortOrder = null,
+			)
+		).content.items
+
+		gridOrder.sort(photos)
 	}
 
 	/**
@@ -84,7 +115,7 @@ class PhotoPlayerViewModel(
 		album = newAlbum
 		albumIndex = 0
 		_currentItem.value = firstAvailable(0, 1)
-		newAlbum.prefetch(1)
+		prepareNext(1)
 	}
 
 	/**
@@ -118,7 +149,31 @@ class PhotoPlayerViewModel(
 		}
 
 		// Get the photo after this one ready while this one is on screen
-		album.prefetch(Math.floorMod(albumIndex + step, size))
+		prepareNext(step)
+	}
+
+	/**
+	 * Load the item [step] away from the current one, so the screen can load its picture.
+	 */
+	private fun prepareNext(step: Int) {
+		nextItemJob?.cancel()
+		_nextItem.value = null
+
+		val size = album.size
+		if (size < 2) return
+		val index = Math.floorMod(albumIndex + step, size)
+
+		nextItemJob = viewModelScope.launch {
+			_nextItem.value = try {
+				album.get(index)
+			} catch (err: CancellationException) {
+				throw err
+			} catch (err: Exception) {
+				// Not a problem yet, it is requested again when it should be shown
+				Timber.w(err, "Unable to load the next item early")
+				null
+			}
+		}
 	}
 
 	private fun navigate(step: Int) {
@@ -190,6 +245,43 @@ class PhotoPlayerViewModel(
 	fun togglePresentation() {
 		if (presentationActive.value) stopPresentation()
 		else startPresentation()
+	}
+
+	// Folder button
+
+	private var folderJob: Job? = null
+
+	/**
+	 * Pause the slideshow and open the folder that holds the current item. Back returns to the paused slideshow.
+	 *
+	 * Runs in the view model, not in the controls, so it keeps going when the controls hide themselves.
+	 */
+	fun openContainingFolder(context: Context) {
+		val item = currentItem.value ?: return
+		if (folderJob?.isActive == true) return
+
+		val appContext = context.applicationContext
+		stopPresentation()
+		var folderName: String? = null
+		FolderOpeningNotice.start(appContext) { folderName }
+		folderJob = viewModelScope.launch {
+			try {
+				val folder = getContainingFolder(api, item)
+				folderName = folder.name
+				navigationRepository.navigate(folder.destination)
+			} catch (err: CancellationException) {
+				FolderOpeningNotice.finished()
+				throw err
+			} catch (err: Exception) {
+				FolderOpeningNotice.finished()
+				Timber.e(err, "Unable to open the folder of ${item.id}")
+				Toast.makeText(
+					appContext,
+					appContext.getString(R.string.msg_open_containing_folder_failed, err.message ?: err.javaClass.simpleName),
+					Toast.LENGTH_LONG,
+				).show()
+			}
+		}
 	}
 
 	fun setSettingsVisible(visible: Boolean) {

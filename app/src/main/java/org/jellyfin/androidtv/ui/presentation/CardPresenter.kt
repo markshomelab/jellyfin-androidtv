@@ -54,11 +54,13 @@ import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.koin.compose.koinInject
 
-class CardPresenter(
+class CardPresenter @JvmOverloads constructor(
 	val showInfo: Boolean,
 	val imageType: ImageType,
 	val staticHeight: Int,
 	val uniformAspect: Boolean,
+	/** Let the card fill the size given by its parent instead of deciding its own size. */
+	val fillParent: Boolean = false,
 ) : Presenter() {
 	constructor(showInfo: Boolean, imageType: ImageType, staticHeight: Int) : this(showInfo, imageType, staticHeight, false)
 	constructor(showInfo: Boolean, staticHeight: Int) : this(showInfo, ImageType.POSTER, staticHeight)
@@ -110,6 +112,7 @@ class CardPresenter(
 					imageType = imageType,
 					staticHeight = staticHeight,
 					uniformAspect = uniformAspect,
+					fillParent = fillParent,
 				)
 			}
 
@@ -123,7 +126,8 @@ class CardPresenter(
 		}
 
 		fun unbind() {
-			_item.value = null
+			// Fitted grids reuse a lot of cards, keeping the content avoids building it from scratch for the next item
+			if (!fillParent) _item.value = null
 			_focused.value = false
 		}
 	}
@@ -136,6 +140,16 @@ private data class BaseRowItemDisplayConfig(
 	val overrideShowInfo: Boolean? = null,
 	val scaleType: ImageView.ScaleType? = null,
 )
+
+private val BaseRowItemDisplayConfig.cardAspectRatio
+	get() = aspectRatio.takeIf { it >= 0.1f }
+		?: image?.aspectRatio?.takeIf { it >= 0.1f } ?: 1f
+
+/**
+ * The aspect ratio [CardPresenter] uses for this item.
+ */
+fun BaseRowItem.getCardAspectRatio(imageType: ImageType, uniformAspect: Boolean): Float =
+	getDisplayConfig(imageType, uniformAspect).cardAspectRatio
 
 private fun BaseRowItem.getDisplayConfig(imageType: ImageType, uniformAspect: Boolean): BaseRowItemDisplayConfig = when (baseRowType) {
 	BaseRowType.BaseItem -> {
@@ -285,6 +299,7 @@ private fun CardViewHolderContent(
 	imageType: ImageType,
 	staticHeight: Int,
 	uniformAspect: Boolean,
+	fillParent: Boolean,
 ) {
 	val context = LocalContext.current
 	val localDensity = LocalDensity.current
@@ -295,8 +310,7 @@ private fun CardViewHolderContent(
 	if (item == null || displayConfig == null) return
 
 	val image = displayConfig.image
-	val aspectRatio = displayConfig.aspectRatio.takeIf { it >= 0.1f }
-		?: image?.aspectRatio?.takeIf { it >= 0.1f } ?: 1f
+	val aspectRatio = displayConfig.cardAspectRatio
 
 	val size = when (item.staticHeight) {
 		true -> DpSize(staticHeight.dp * aspectRatio, staticHeight.dp)
@@ -304,7 +318,7 @@ private fun CardViewHolderContent(
 		else -> DpSize(150.dp * aspectRatio, 150.dp)
 	}
 
-	val usePreview = displayConfig.overrideShowInfo ?: showInfo
+	val usePreview = !fillParent && (displayConfig.overrideShowInfo ?: showInfo)
 
 	val card = @Composable {
 		ItemCard(
@@ -320,6 +334,8 @@ private fun CardViewHolderContent(
 						blurHash = image.blurHash,
 						aspectRatio = aspectRatio,
 						scaleType = displayConfig.scaleType ?: ImageView.ScaleType.CENTER_CROP,
+						blurHashResolution = if (fillParent) 16 else 32,
+						clearPrevious = fillParent,
 						modifier = Modifier
 							.fillMaxSize()
 					)
@@ -373,8 +389,7 @@ private fun CardViewHolderContent(
 					)
 				}
 			},
-			modifier = Modifier
-				.size(size)
+			modifier = if (fillParent) Modifier.fillMaxSize() else Modifier.size(size)
 		)
 	}
 

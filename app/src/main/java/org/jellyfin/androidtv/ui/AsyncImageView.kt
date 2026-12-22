@@ -13,17 +13,20 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import coil3.ImageLoader
 import coil3.asImage
+import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.request.target
 import coil3.request.transformations
 import coil3.transform.CircleCropTransformation
+import coil3.util.CoilUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.util.BlurHashDecoder
+import org.jellyfin.androidtv.util.coil.loadWithRetry
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import kotlin.math.round
@@ -59,16 +62,39 @@ class AsyncImageView @JvmOverloads constructor(
 	/**
 	 * Load an image from the network using [url]. When the [url] is null or returns a bad response
 	 * the [placeholder] is shown. A [blurHash] is shown while loading the image. An aspect ratio is
-	 * required when using a BlurHash or the sizing will be incorrect.
+	 * required when using a BlurHash or the sizing will be incorrect. Use [clearPrevious] to directly
+	 * remove the previous image when this view is reused for something else. With [onFailed] a failed image is requested
+	 * again, when that fails too [onFailed] is called and the BlurHash stays visible.
 	 */
+	@JvmOverloads
 	fun load(
 		url: String? = null,
 		blurHash: String? = null,
 		placeholder: Drawable? = null,
 		aspectRatio: Double = 1.0,
 		blurHashResolution: Int = 32,
-	) = doOnAttach {
+		clearPrevious: Boolean = false,
+		onFailed: ((Throwable) -> Unit)? = null,
+	) {
 		// Cancel the previous load if still running
+		loadJob?.cancel()
+
+		if (clearPrevious) {
+			CoilUtils.dispose(this)
+			setImageDrawable(null)
+		}
+
+		doOnAttach { startLoad(url, blurHash, placeholder, aspectRatio, blurHashResolution, onFailed) }
+	}
+
+	private fun startLoad(
+		url: String?,
+		blurHash: String?,
+		placeholder: Drawable?,
+		aspectRatio: Double,
+		blurHashResolution: Int,
+		onFailed: ((Throwable) -> Unit)?,
+	) {
 		loadJob?.cancel()
 
 		loadJob = lifeCycleOwner?.lifecycleScope?.launch(Dispatchers.IO) {
@@ -102,11 +128,16 @@ class AsyncImageView @JvmOverloads constructor(
 					data(url)
 					placeholder(placeholderOrBlurHash?.asImage())
 					if (circleCrop) transformations(CircleCropTransformation())
-					error(placeholder?.asImage())
+					error((if (onFailed != null) placeholderOrBlurHash else placeholder)?.asImage())
 				}.build()
 			}
 
-			imageLoader.enqueue(request).job.await()
+			if (url != null && onFailed != null) {
+				val result = imageLoader.loadWithRetry(request, url)
+				if (result is ErrorResult) withContext(Dispatchers.Main) { onFailed(result.throwable) }
+			} else {
+				imageLoader.enqueue(request).job.await()
+			}
 		}
 	}
 }

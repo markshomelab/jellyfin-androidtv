@@ -23,6 +23,16 @@ object ItemRepository {
 		ItemFields.TRICKPLAY,
 	)
 
+	// Fields for library grids, without the ones that neither the grid nor its item menu use. The server collects
+	// these for every item in the grid.
+	val gridFields = itemFields - setOf(
+		ItemFields.CHAPTERS,
+		ItemFields.MEDIA_SOURCE_COUNT,
+		ItemFields.PATH,
+		ItemFields.TAGLINES,
+		ItemFields.TRICKPLAY,
+	)
+
 	// Lighter field set for home screen rows - excludes heavy fields like
 	// MediaSources, MediaStreams, Chapters, Trickplay that aren't needed for display.
 	// Full item data is fetched when user selects an item.

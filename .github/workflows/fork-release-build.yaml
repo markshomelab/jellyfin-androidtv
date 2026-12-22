@@ -49,9 +49,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete production --yes --cleanup-tag || true
-          gh release create production out/jellyfin-production.apk \
-            --latest \
-            --target "$GITHUB_SHA" \
-            --title "Production build ${JELLYFIN_VERSION}" \
-            --notes "Optimized release build of master at ${GITHUB_SHA}. Installs as 'Jellyfin Shuffle', next to the official app and 'Jellyfin Debug'."
+          title="Production build ${JELLYFIN_VERSION}"
+          notes="Optimized release build of master at ${GITHUB_SHA}. Installs as 'Jellyfin Shuffle', next to the official app and 'Jellyfin Debug'."
+          # Replace the APK of the existing release, so the download link survives when publishing fails
+          if gh release view production > /dev/null 2>&1; then
+            gh release upload production out/jellyfin-production.apk --clobber
+            gh release edit production --latest --title "$title" --notes "$notes"
+          else
+            gh release create production out/jellyfin-production.apk --latest --target "$GITHUB_SHA" --title "$title" --notes "$notes"
+          fi

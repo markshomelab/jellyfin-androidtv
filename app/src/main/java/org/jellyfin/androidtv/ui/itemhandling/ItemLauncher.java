@@ -9,6 +9,7 @@ import org.jellyfin.androidtv.ui.navigation.Destinations;
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository;
 import org.jellyfin.androidtv.ui.playback.MediaManager;
 import org.jellyfin.androidtv.ui.playback.PlaybackLauncher;
+import org.jellyfin.androidtv.ui.player.photo.GridPhotoOrderKt;
 import org.jellyfin.androidtv.ui.presentation.MutableObjectAdapter;
 import org.jellyfin.androidtv.util.PlaybackHelper;
 import org.jellyfin.androidtv.util.Utils;
@@ -92,12 +93,7 @@ public class ItemLauncher {
 
                     case PHOTO:
                         if (adapter instanceof ItemRowAdapter) {
-                            navigationRepository.getValue().navigate(Destinations.INSTANCE.photoPlayer(
-                                    baseItem.getId(),
-                                    false,
-                                    ((ItemRowAdapter) adapter).getSortBy(),
-                                    ((ItemRowAdapter) adapter).getSortOrder()
-                            ));
+                            navigationRepository.getValue().navigate(GridPhotoOrderKt.photoPlayerDestination((ItemRowAdapter) adapter, baseItem.getId(), false));
                         }
                         return;
 

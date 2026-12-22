@@ -60,6 +60,7 @@ import org.jellyfin.androidtv.util.MarkdownRenderer
 import org.jellyfin.androidtv.util.PlaybackHelper
 import org.jellyfin.androidtv.util.apiclient.ReportingHelper
 import org.jellyfin.androidtv.util.coil.CoilTimberLogger
+import org.jellyfin.androidtv.util.coil.ImagesOnlyCacheStrategy
 import org.jellyfin.androidtv.util.coil.createCoilConnectivityChecker
 import org.jellyfin.androidtv.util.sdk.SdkPlaybackHelper
 import org.jellyfin.sdk.android.androidDevice
@@ -117,6 +118,7 @@ val appModule = module {
 		@OptIn(ExperimentalCoilApi::class)
 		OkHttpNetworkFetcherFactory(
 			callFactory = { okHttpFactory.createClient(httpClientOptions) },
+			cacheStrategy = { ImagesOnlyCacheStrategy() },
 			connectivityChecker = ::createCoilConnectivityChecker,
 		)
 	}
@@ -163,7 +165,7 @@ val appModule = module {
 	viewModel { ServerAddViewModel(get()) }
 	viewModel { NextUpViewModel(get(), get(), get()) }
 	viewModel { StillWatchingViewModel(get(), get(), get(), get()) }
-	viewModel { PhotoPlayerViewModel(get(), get()) }
+	viewModel { PhotoPlayerViewModel(get(), get(), get()) }
 	viewModel { SearchViewModel(get()) }
 	viewModel { DreamViewModel(get(), get(), get(), get(), get()) }
 	viewModel { SettingsViewModel() }

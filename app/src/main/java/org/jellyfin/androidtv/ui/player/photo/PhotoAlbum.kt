@@ -9,6 +9,7 @@ import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.ItemFilter
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.MediaType
@@ -24,9 +25,6 @@ interface PhotoAlbum {
 
 	/** Returns the photo at [index], or null when it no longer exists on the server. */
 	suspend fun get(index: Int): BaseItemDto?
-
-	/** Starts loading the photo at [index] so it is ready when the player gets there. */
-	fun prefetch(index: Int) = Unit
 }
 
 class ListPhotoAlbum(private val items: List<BaseItemDto>) : PhotoAlbum {
@@ -68,13 +66,10 @@ abstract class OnDemandPhotoAlbum(private val scope: CoroutineScope) : PhotoAlbu
 		return try {
 			request.await()
 		} catch (err: Exception) {
-			synchronized(cache) { if (cache[index] === request) cache.remove(index) }
+			// Keep the request when it still runs and only the caller stopped waiting
+			synchronized(cache) { if (request.isCancelled && cache[index] === request) cache.remove(index) }
 			throw err
 		}
-	}
-
-	override fun prefetch(index: Int) {
-		if (index in 0 until size) load(index)
 	}
 }
 
@@ -90,7 +85,7 @@ class IdListPhotoAlbum(
 
 	override suspend fun fetch(index: Int) = api.itemsApi.getItems(
 		ids = listOf(ids[index]),
-		fields = ItemRepository.itemFields,
+		fields = photoPlayerItemFields,
 		enableTotalRecordCount = false,
 	).content.items.firstOrNull()
 }
@@ -140,11 +135,17 @@ class LibraryShufflePhotoAlbum(
 			sortOrder = listOf(SortOrder.ASCENDING, SortOrder.ASCENDING),
 			startIndex = offset,
 			limit = 1,
-			fields = ItemRepository.itemFields,
+			fields = photoPlayerItemFields,
 			enableTotalRecordCount = false,
 		).content.items.firstOrNull()
 	}
 }
+
+/**
+ * The usual item details plus the parent (folder) ID, which the folder button needs. The server leaves the parent ID
+ * out unless it is asked for.
+ */
+val photoPlayerItemFields = ItemRepository.itemFields + ItemFields.PARENT_ID
 
 /**
  * Videos and songs, which the photo player plays through instead of showing for a fixed time.

@@ -1,5 +1,6 @@
 package org.jellyfin.androidtv.ui.browsing
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
@@ -30,6 +31,7 @@ import org.jellyfin.androidtv.ui.screensaver.InAppScreensaver
 import org.jellyfin.androidtv.ui.settings.compat.MainActivitySettings
 import org.jellyfin.androidtv.ui.startup.StartupActivity
 import org.jellyfin.androidtv.util.applyTheme
+import org.jellyfin.androidtv.util.dispatchKeyWithoutStaleFocus
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import timber.log.Timber
@@ -114,6 +116,12 @@ class MainActivity : FragmentActivity() {
 			Timber.i("MainActivity stopped")
 			sessionRepository.restoreSession(destroyOnly = true)
 		}
+	}
+
+	// Public in Activity, AndroidX only restricts its own override
+	@SuppressLint("RestrictedApi")
+	override fun dispatchKeyEvent(event: KeyEvent): Boolean = window.decorView.dispatchKeyWithoutStaleFocus {
+		super.dispatchKeyEvent(event)
 	}
 
 	// Forward key events to fragments
