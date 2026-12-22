@@ -199,5 +199,5 @@ dependencies {
 	testImplementation(libs.kotest.assertions)
 	testImplementation(libs.mockk)
 	testImplementation(libs.robolectric)
-	testRuntimeOnly(libs.junit.vintage.engine)
+	testImplementation(libs.junit.vintage.engine)
 }
