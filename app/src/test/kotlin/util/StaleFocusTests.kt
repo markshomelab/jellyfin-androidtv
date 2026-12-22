@@ -25,6 +25,7 @@ class StaleFocusTests {
 
 	private lateinit var root: ViewGroup
 	private lateinit var layout: LeakyLayout
+	private lateinit var screen: ViewGroup
 	private lateinit var card: View
 
 	@Before
@@ -32,7 +33,9 @@ class StaleFocusTests {
 		val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
 		layout = LeakyLayout(activity)
 		card = View(activity).apply { isFocusableInTouchMode = true }
-		layout.addView(card)
+		screen = FrameLayout(activity)
+		screen.addView(card)
+		layout.addView(screen)
 		activity.setContentView(layout)
 		root = activity.window.decorView as ViewGroup
 		card.requestFocus() shouldBe true
@@ -48,7 +51,7 @@ class StaleFocusTests {
 
 	@Test
 	fun clearsFocusOfRemovedView() {
-		layout.drop(card)
+		layout.drop(screen)
 		// The crash from the TV
 		shouldThrow<IllegalArgumentException> { moveFocus() }.isRemovedViewError() shouldBe true
 
@@ -60,7 +63,7 @@ class StaleFocusTests {
 	@Test
 	fun ignoresPressWhenViewIsRemovedMeanwhile() {
 		root.dispatchKeyWithoutStaleFocus {
-			layout.drop(card)
+			layout.drop(screen)
 			moveFocus()
 			false
 		} shouldBe true
