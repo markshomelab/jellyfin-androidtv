@@ -709,6 +709,8 @@
     <string name="truehd">TrueHD</string>
     <string name="eac3_atmos">DD+ Atmos</string>
     <string name="truehd_atmos">TrueHD Atmos</string>
+    <string name="fit_rows">Fit rows to screen</string>
+    <string name="fit_rows_description">Each row holds as many pictures as fit, based on their shape</string>
     <string name="use_parent_display_settings">Use parent folder\'s settings</string>
-    <string name="use_parent_display_settings_description">Image size, image type and grid direction follow the folder this one was opened from</string>
+    <string name="use_parent_display_settings_description">Image size, image type and grid layout follow the folder this one was opened from</string>
 </resources>

@@ -25,6 +25,7 @@ class LibraryPreferences(
 		val posterSize = enumPreference("PosterSize", PosterSize.MED)
 		val imageType = enumPreference("ImageType", ImageType.POSTER)
 		val gridDirection = enumPreference("GridDirection", GridDirection.HORIZONTAL)
+		val fitRows = booleanPreference("FitRows", false)
 		val enableSmartScreen = booleanPreference("SmartScreen", false)
 
 		// Filters
@@ -35,6 +36,6 @@ class LibraryPreferences(
 		val sortBy = enumPreference("SortBy", ItemSortBy.SORT_NAME)
 		val sortOrder = enumPreference("SortOrder", SortOrder.ASCENDING)
 
-		private val INHERITED_KEYS = setOf(posterSize.key, imageType.key, gridDirection.key)
+		private val INHERITED_KEYS = setOf(posterSize.key, imageType.key, gridDirection.key, fitRows.key)
 	}
 }
