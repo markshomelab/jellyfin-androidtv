@@ -34,6 +34,8 @@ jobs:
           cp .github/fork-debug.keystore ~/.android/debug.keystore
       - name: Assemble debug APK
         run: ./gradlew assembleDebug
+      - name: Test the fitted grid
+        run: ./gradlew :app:testDebugUnitTest --tests "*Fitted*"
       - name: Rename APK
         run: |
           mkdir -p out

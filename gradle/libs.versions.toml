@@ -33,6 +33,7 @@ jellyfin-androidx-media = "1.9.0+1"
 jellyfin-sdk = "1.8.12"
 koin = "4.2.2"
 koin-compose = "4.2.2"
+junit-vintage = "5.13.4"
 kotest = "6.2.7"
 kotlin = "2.5.0"
 kotlinx-coroutines = "1.11.0"
@@ -40,6 +41,7 @@ kotlinx-serialization = "1.13.0"
 libass-android = "0.5.1"
 markwon = "4.6.2"
 mockk = "1.14.13"
+robolectric = "4.18.1"
 slf4j-timber = "0.0.4"
 timber = "5.0.1"
 
@@ -132,6 +134,8 @@ android-desugar = { module = "com.android.tools:desugar_jdk_libs", version.ref =
 # Test utilities
 kotest-runner-junit5 = { module = "io.kotest:kotest-runner-junit5", version.ref = "kotest" }
 kotest-assertions = { module = "io.kotest:kotest-assertions-core", version.ref = "kotest" }
+junit-vintage-engine = { module = "org.junit.vintage:junit-vintage-engine", version.ref = "junit-vintage" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
 
 [bundles]
