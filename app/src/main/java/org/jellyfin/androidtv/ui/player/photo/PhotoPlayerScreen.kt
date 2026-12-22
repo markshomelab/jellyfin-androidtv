@@ -23,6 +23,7 @@ import org.koin.compose.koinInject
 fun PhotoPlayerScreen() {
 	val viewModel = koinViewModel<PhotoPlayerViewModel>()
 	val item by viewModel.currentItem.collectAsState()
+	val nextItem by viewModel.nextItem.collectAsState()
 	val presentationActive by viewModel.presentationActive.collectAsState()
 	val settingsVisible by viewModel.settingsVisible.collectAsState()
 
@@ -33,6 +34,10 @@ fun PhotoPlayerScreen() {
 
 	ScreensaverLock(
 		enabled = presentationActive,
+	)
+
+	PhotoPlayerPreload(
+		item = nextItem,
 	)
 
 	Box(

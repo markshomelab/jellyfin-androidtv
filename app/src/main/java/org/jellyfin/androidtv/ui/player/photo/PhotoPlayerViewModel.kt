@@ -44,27 +44,37 @@ class PhotoPlayerViewModel(
 	private val _currentItem = MutableStateFlow<BaseItemDto?>(null)
 	val currentItem = _currentItem.asStateFlow()
 
+	/** The item that is most likely shown next, so its picture can be loaded early. */
+	private val _nextItem = MutableStateFlow<BaseItemDto?>(null)
+	val nextItem = _nextItem.asStateFlow()
+	private var nextItemJob: Job? = null
+
 	private val _settingsVisible = MutableStateFlow(false)
 	val settingsVisible = _settingsVisible.asStateFlow()
 
-	suspend fun loadItem(id: UUID, sortBy: Collection<ItemSortBy>, sortOrder: SortOrder) {
+	/**
+	 * Show the photo [id] and step through the other photos in its folder, sorted by [sortBy] and [sortOrder] or, when
+	 * given, in the order of the grid it was opened from.
+	 */
+	suspend fun loadItem(id: UUID, sortBy: Collection<ItemSortBy>, sortOrder: SortOrder, gridOrder: GridPhotoOrder? = null) {
 		// Load requested item
 		val itemResponse = withContext(Dispatchers.IO) {
 			api.userLibraryApi.getItem(itemId = id).content
 		}
 		_currentItem.value = itemResponse
 
-		val albumResponse = withContext(Dispatchers.IO) {
-			api.itemsApi.getItems(
-				parentId = itemResponse.parentId,
-				includeItemTypes = setOf(BaseItemKind.PHOTO),
-				fields = photoPlayerItemFields,
-				sortBy = sortBy,
-				sortOrder = listOf(sortOrder),
-			).content
-		}
-		album = ListPhotoAlbum(albumResponse.items)
-		albumIndex = albumResponse.items.indexOfFirst { it.id == id }
+		val photos = gridOrder?.let { loadGridPhotos(it) }?.takeIf { photos -> photos.any { it.id == id } }
+			?: withContext(Dispatchers.IO) {
+				api.itemsApi.getItems(
+					parentId = itemResponse.parentId,
+					includeItemTypes = setOf(BaseItemKind.PHOTO),
+					fields = photoPlayerItemFields,
+					sortBy = sortBy,
+					sortOrder = listOf(sortOrder),
+				).content.items
+			}
+		album = ListPhotoAlbum(photos)
+		albumIndex = photos.indexOfFirst { it.id == id }
 
 		// In some rare cases the album of the image might be empty when the
 		// files are considered invalid by the server
@@ -72,6 +82,21 @@ class PhotoPlayerViewModel(
 			album = ListPhotoAlbum(listOf(itemResponse))
 			albumIndex = 0
 		}
+
+		prepareNext(1)
+	}
+
+	private suspend fun loadGridPhotos(gridOrder: GridPhotoOrder) = withContext(Dispatchers.IO) {
+		val photos = api.itemsApi.getItems(
+			gridOrder.query.copy(
+				includeItemTypes = setOf(BaseItemKind.PHOTO),
+				fields = photoPlayerItemFields,
+				sortBy = setOf(ItemSortBy.SORT_NAME),
+				sortOrder = null,
+			)
+		).content.items
+
+		gridOrder.sort(photos)
 	}
 
 	/**
@@ -90,7 +115,7 @@ class PhotoPlayerViewModel(
 		album = newAlbum
 		albumIndex = 0
 		_currentItem.value = firstAvailable(0, 1)
-		newAlbum.prefetch(1)
+		prepareNext(1)
 	}
 
 	/**
@@ -124,7 +149,31 @@ class PhotoPlayerViewModel(
 		}
 
 		// Get the photo after this one ready while this one is on screen
-		album.prefetch(Math.floorMod(albumIndex + step, size))
+		prepareNext(step)
+	}
+
+	/**
+	 * Load the item [step] away from the current one, so the screen can load its picture.
+	 */
+	private fun prepareNext(step: Int) {
+		nextItemJob?.cancel()
+		_nextItem.value = null
+
+		val size = album.size
+		if (size < 2) return
+		val index = Math.floorMod(albumIndex + step, size)
+
+		nextItemJob = viewModelScope.launch {
+			_nextItem.value = try {
+				album.get(index)
+			} catch (err: CancellationException) {
+				throw err
+			} catch (err: Exception) {
+				// Not a problem yet, it is requested again when it should be shown
+				Timber.w(err, "Unable to load the next item early")
+				null
+			}
+		}
 	}
 
 	private fun navigate(step: Int) {

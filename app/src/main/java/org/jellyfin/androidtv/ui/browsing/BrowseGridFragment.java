@@ -46,7 +46,9 @@ import org.jellyfin.androidtv.databinding.HorizontalGridBrowseBinding;
 import org.jellyfin.androidtv.databinding.PopupEmptyBinding;
 import org.jellyfin.androidtv.preference.LibraryPreferences;
 import org.jellyfin.androidtv.preference.PreferencesRepository;
+import org.jellyfin.androidtv.ui.navigation.NavigationRepository;
 import org.jellyfin.androidtv.ui.player.photo.FolderOpeningNotice;
+import org.jellyfin.androidtv.ui.player.photo.GridPhotoOrderKt;
 import org.jellyfin.androidtv.ui.AlphaPickerView;
 import org.jellyfin.androidtv.ui.itemhandling.BaseRowItem;
 import org.jellyfin.androidtv.ui.itemhandling.ItemLauncher;
@@ -120,6 +122,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
     private final Lazy<PreferencesRepository> preferencesRepository = inject(PreferencesRepository.class);
     private final Lazy<CustomMessageRepository> customMessageRepository = inject(CustomMessageRepository.class);
     private final Lazy<ItemLauncher> itemLauncher = inject(ItemLauncher.class);
+    private final Lazy<NavigationRepository> navigationRepository = inject(NavigationRepository.class);
     private final Lazy<KeyProcessor> keyProcessor = inject(KeyProcessor.class);
     private final Lazy<ApiClient> api = inject(ApiClient.class);
 
@@ -216,6 +219,15 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
     @Override
     public boolean onKey(View v, int keyCode, KeyEvent event) {
         if (event.getAction() != KeyEvent.ACTION_UP) return false;
+
+        // Start the slideshow in the order of the grid when it is sorted by Random
+        boolean isPlayKey = keyCode == KeyEvent.KEYCODE_MEDIA_PLAY || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+        BaseItemDto item = mCurrentItem == null ? null : mCurrentItem.getBaseItem();
+        if (isPlayKey && item != null && item.getType() == BaseItemKind.PHOTO && mAdapter != null && ItemSortBy.RANDOM.equals(mAdapter.getSortBy())) {
+            navigationRepository.getValue().navigate(GridPhotoOrderKt.photoPlayerDestination(mAdapter, item.getId(), true));
+            return true;
+        }
+
         return keyProcessor.getValue().handleKey(keyCode, mCurrentItem, mActivity);
     }
 

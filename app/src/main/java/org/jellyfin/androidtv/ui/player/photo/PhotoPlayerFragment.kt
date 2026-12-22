@@ -24,6 +24,7 @@ class PhotoPlayerFragment : Fragment() {
 		const val ARGUMENT_ITEM_ID = "item_id"
 		const val ARGUMENT_ALBUM_SORT_BY = "album_sort_by"
 		const val ARGUMENT_ALBUM_SORT_ORDER = "album_sort_order"
+		const val ARGUMENT_USE_GRID_ORDER = "use_grid_order"
 		const val ARGUMENT_AUTO_PLAY = "auto_play"
 		const val ARGUMENT_SHUFFLE_PARENT_ID = "shuffle_parent_id"
 		const val ARGUMENT_SHUFFLE_COUNTS = "shuffle_counts"
@@ -70,7 +71,9 @@ class PhotoPlayerFragment : Fragment() {
 			val albumSortOrder = arguments?.getString(ARGUMENT_ALBUM_SORT_ORDER)?.let {
 				SortOrder.Companion.fromNameOrNull(it)
 			} ?: SortOrder.ASCENDING
-			viewModel.loadItem(itemId, setOf(albumSortBy), albumSortOrder)
+			// Gone when the app was restarted, the photo player then uses the sort options
+			val gridOrder = if (arguments?.getBoolean(ARGUMENT_USE_GRID_ORDER) == true) PendingGridPhotoOrder.order else null
+			viewModel.loadItem(itemId, setOf(albumSortBy), albumSortOrder, gridOrder)
 
 			val autoPlay = arguments?.getBoolean(ARGUMENT_AUTO_PLAY) == true
 			if (autoPlay) viewModel.startPresentation()

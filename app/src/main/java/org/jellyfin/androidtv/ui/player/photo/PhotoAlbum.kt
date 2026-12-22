@@ -25,9 +25,6 @@ interface PhotoAlbum {
 
 	/** Returns the photo at [index], or null when it no longer exists on the server. */
 	suspend fun get(index: Int): BaseItemDto?
-
-	/** Starts loading the photo at [index] so it is ready when the player gets there. */
-	fun prefetch(index: Int) = Unit
 }
 
 class ListPhotoAlbum(private val items: List<BaseItemDto>) : PhotoAlbum {
@@ -69,13 +66,10 @@ abstract class OnDemandPhotoAlbum(private val scope: CoroutineScope) : PhotoAlbu
 		return try {
 			request.await()
 		} catch (err: Exception) {
-			synchronized(cache) { if (cache[index] === request) cache.remove(index) }
+			// Keep the request when it still runs and only the caller stopped waiting
+			synchronized(cache) { if (request.isCancelled && cache[index] === request) cache.remove(index) }
 			throw err
 		}
-	}
-
-	override fun prefetch(index: Int) {
-		if (index in 0 until size) load(index)
 	}
 }
 
