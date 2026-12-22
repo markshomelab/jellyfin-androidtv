@@ -48,6 +48,9 @@
     <string name="msg_opening_folder">Opening folder…</string>
     <string name="msg_opening_named_folder">Opening %1$s…</string>
     <string name="msg_open_containing_folder_failed">Could not open the folder: %1$s</string>
+    <string name="msg_photo_failed_server">Could not load this photo: the server answered with error %1$d</string>
+    <string name="msg_photo_failed_connection">Could not load this photo: no answer from the server</string>
+    <string name="msg_photo_failed_unreadable">Could not show this photo: the picture could not be read</string>
     <string name="msg_recursive_shuffle_load_failed">Shuffle could not load the media: %1$s</string>
     <string name="lbl_play">Play</string>
     <string name="lbl_pause">Pause</string>
