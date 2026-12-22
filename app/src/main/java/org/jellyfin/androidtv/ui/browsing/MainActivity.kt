@@ -1,5 +1,6 @@
 package org.jellyfin.androidtv.ui.browsing
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
@@ -117,6 +118,8 @@ class MainActivity : FragmentActivity() {
 		}
 	}
 
+	// Public in Activity, AndroidX only restricts its own override
+	@SuppressLint("RestrictedApi")
 	override fun dispatchKeyEvent(event: KeyEvent): Boolean = window.decorView.dispatchKeyWithoutStaleFocus {
 		super.dispatchKeyEvent(event)
 	}

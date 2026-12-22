@@ -1,5 +1,6 @@
 package org.jellyfin.androidtv.ui.presentation
 
+import android.annotation.SuppressLint
 import android.graphics.Rect
 import android.view.KeyEvent
 import android.view.SoundEffectConstants
@@ -33,6 +34,8 @@ class FittedGridPresenter : VerticalGridPresenter(FocusHighlight.ZOOM_FACTOR_LAR
 	 *
 	 * @param cardHeight Preferred height of a row in dp
 	 */
+	// The extra layout space has no public alternative in Leanback
+	@SuppressLint("RestrictedApi")
 	fun configure(gridView: VerticalGridView, cardHeight: Int, imageType: ImageType) {
 		layout?.release()
 
