@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.leanback.widget.Presenter
-import androidx.leanback.widget.VerticalGridPresenter
 import androidx.leanback.widget.VerticalGridView
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.ints.shouldBeGreaterThanOrEqual
@@ -96,7 +95,7 @@ class FittedGridPresenterTests {
 
 		val presenter = FittedGridPresenter()
 		presenter.numberOfColumns = 11
-		val holder = presenter.onCreateViewHolder(root) as VerticalGridPresenter.ViewHolder
+		val holder = presenter.onCreateViewHolder(root)
 		grid = holder.gridView
 		root.addView(holder.view)
 		addItems(100)

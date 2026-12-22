@@ -36,9 +36,9 @@ jobs:
         run: ./gradlew assembleDebug
       - name: Test the fitted grid
         run: ./gradlew :app:testDebugUnitTest --tests "*Fitted*"
-      - name: Show failed tests
-        if: failure()
-        run: grep -h -A25 "<failure" app/build/test-results/testDebugUnitTest/*.xml || true
+      - name: Show test results
+        if: always()
+        run: grep -h -A25 "<testsuite \|<testcase\|<failure" app/build/test-results/testDebugUnitTest/*.xml | cut -c1-300 | head -n 300 || true
       - name: Rename APK
         run: |
           mkdir -p out
