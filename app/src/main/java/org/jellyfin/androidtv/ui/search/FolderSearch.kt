@@ -38,6 +38,9 @@ sealed interface FolderSearchStatus {
 	data class Searching(val folders: Int) : FolderSearchStatus
 	data object NothingFound : FolderSearchStatus
 
+	/** Finished, but there are more than the [limit] results that are shown per group. */
+	data class CutOff(val limit: Int) : FolderSearchStatus
+
 	/** Finished, but [failed] requests did not work because of [reason]. [folderName] is one of the folders they were for. */
 	data class Incomplete(val failed: Int, val reason: String, val folderName: String? = null) : FolderSearchStatus
 }
@@ -182,6 +185,10 @@ class FolderSearchMatches(
 	/** The IDs of the matches in every group. */
 	val ids: Map<Int, List<UUID>> get() = _ids
 
+	/** Whether a group has more matches than [limit]. */
+	var cutOff = false
+		private set
+
 	fun add(entries: List<FolderSearchEntry>) {
 		if (query.isEmpty()) return
 
@@ -189,7 +196,7 @@ class FolderSearchMatches(
 			if (!entry.name.contains(query)) continue
 			val group = groups.entries.find { (_, kinds) -> entry.type in kinds }?.key ?: continue
 			val matches = _ids.getValue(group)
-			if (matches.size < limit) matches += entry.id
+			if (matches.size < limit) matches += entry.id else cutOff = true
 		}
 	}
 }

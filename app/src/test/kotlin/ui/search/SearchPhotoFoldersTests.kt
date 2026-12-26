@@ -150,7 +150,10 @@ class SearchPhotoFoldersTests : FunSpec({
 
 		matches.add(photos.take(2))
 		matches.ids.getValue(2) shouldBe photos.take(2).map { it.id }
-		matches.add(photos.drop(2))
+		matches.add(photos.subList(2, 3))
+		matches.cutOff shouldBe false
+		matches.add(photos.drop(3))
+		matches.cutOff shouldBe true
 		matches.ids.getValue(2) shouldBe photos.take(3).map { it.id }
 	}
 

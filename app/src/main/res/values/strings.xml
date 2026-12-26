@@ -54,6 +54,7 @@
     <string name="msg_folder_search_progress">Searching… %1$d folders searched</string>
     <string name="msg_folder_search_nothing_found">Nothing found</string>
     <string name="msg_folder_search_unreadable_folders">Folders that could not be read: %1$d, for example \"%2$s\" (%3$s)</string>
+    <string name="msg_folder_search_cut_off">Showing %1$d results per type, there are more. Type more to narrow the search.</string>
     <string name="msg_folder_search_incomplete">Some results may be missing: %1$d failed (%2$s)</string>
     <string name="msg_opening_folder">Opening folder…</string>
     <string name="msg_opening_named_folder">Opening %1$s…</string>

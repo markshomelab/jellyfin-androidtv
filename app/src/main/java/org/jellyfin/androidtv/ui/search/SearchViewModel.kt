@@ -63,7 +63,10 @@ class SearchViewModel(
 		)
 
 		/** Most results per group in a folder. */
-		private const val FOLDER_SEARCH_LIMIT = 100
+		private const val FOLDER_SEARCH_LIMIT = 500
+
+		/** Results loaded at once, so the first ones do not wait for all others. */
+		private const val FOLDER_SEARCH_PAGE_SIZE = 100
 
 		/** Kinds searched at the same time in a library. */
 		private const val PARALLEL_LIBRARY_SEARCHES = 2
@@ -153,16 +156,19 @@ class SearchViewModel(
 
 		val permits = Semaphore(PARALLEL_LIBRARY_SEARCHES)
 		val results = mutableMapOf<Int, List<BaseItemDto>>()
+		var cutOff = false
 		fun found() = folderSearchGroups.keys.map { SearchResultGroup(it, results[it].orEmpty()) }
 
 		val errors = librarySearchGroups(library.collectionType).map { (stringRes, itemKinds) ->
 			async {
 				val result = permits.withPermit {
-					tryTwice { searchRepository.searchLibrary(library.id, query, itemKinds, FOLDER_SEARCH_LIMIT) }
+					tryTwice { searchRepository.searchLibrary(library.id, query, itemKinds, FOLDER_SEARCH_LIMIT + 1) }
 				}
+				// One more than shown was requested, to know whether there are more
 				val items = result.getOrNull().orEmpty()
+				if (items.size > FOLDER_SEARCH_LIMIT) cutOff = true
 				if (items.isNotEmpty()) {
-					results[stringRes] = items
+					results[stringRes] = items.take(FOLDER_SEARCH_LIMIT)
 					_searchResultsFlow.value = found()
 				}
 				result.exceptionOrNull()
@@ -170,7 +176,7 @@ class SearchViewModel(
 		}.awaitAll().filterNotNull()
 
 		_searchResultsFlow.value = found()
-		_folderSearchStatus.value = finishedStatus(found(), errors.size, errors.lastOrNull())
+		_folderSearchStatus.value = finishedStatus(found(), cutOff, errors.size, errors.lastOrNull())
 	}
 
 	/** Run [request] again when it fails, but not after a timeout: that already took minutes. */
@@ -192,6 +198,8 @@ class SearchViewModel(
 
 		val matches = FolderSearchMatches(query, folderSearchGroups, FOLDER_SEARCH_LIMIT)
 		val details = mutableMapOf<UUID, BaseItemDto>()
+		// Also holds items that no longer exist, they have no details
+		val requested = mutableSetOf<UUID>()
 		var position = 0
 		var first = true
 
@@ -202,17 +210,25 @@ class SearchViewModel(
 			position += entries.size
 			withContext(Dispatchers.Default) { matches.add(entries) }
 
-			val missing = matches.ids.values.flatten().filterNot { it in details }
-			val loaded = if (missing.isEmpty()) Result.success(emptyList()) else tryTwice { searchRepository.getItems(missing) }
-			loaded.getOrNull()?.associateByTo(details) { it.id }
+			val missing = matches.ids.values.flatten().filterNot { it in requested }
+			val page = missing.take(FOLDER_SEARCH_PAGE_SIZE)
+			val loaded = if (page.isEmpty()) Result.success(emptyList()) else tryTwice { searchRepository.getItems(page) }
+			loaded.onSuccess { items ->
+				requested += page
+				items.associateByTo(details) { it.id }
+			}
 
 			val found = matches.ids.map { (stringRes, ids) -> SearchResultGroup(stringRes, ids.mapNotNull { details[it] }) }
 			if (first || loaded.getOrNull()?.isNotEmpty() == true) _searchResultsFlow.value = found
 			first = false
 
+			// Load the rest first
+			if (loaded.isSuccess && missing.size > page.size) continue
+
 			if (progress.finished) {
 				_folderSearchStatus.value = finishedStatus(
 					found = found,
+					cutOff = matches.cutOff,
 					failed = progress.failed + if (loaded.isFailure) 1 else 0,
 					error = progress.error ?: loaded.exceptionOrNull(),
 					folderName = progress.failedFolder,
@@ -224,8 +240,15 @@ class SearchViewModel(
 		}
 	}
 
-	private fun finishedStatus(found: List<SearchResultGroup>, failed: Int, error: Throwable?, folderName: String? = null) = when {
+	private fun finishedStatus(
+		found: List<SearchResultGroup>,
+		cutOff: Boolean,
+		failed: Int,
+		error: Throwable?,
+		folderName: String? = null,
+	) = when {
 		error != null -> FolderSearchStatus.Incomplete(failed, describe(error), folderName)
+		cutOff -> FolderSearchStatus.CutOff(FOLDER_SEARCH_LIMIT)
 		found.all { it.items.isEmpty() } -> FolderSearchStatus.NothingFound
 		else -> null
 	}
