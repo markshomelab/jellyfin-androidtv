@@ -98,12 +98,18 @@ fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
 
 	owner.lifecycleScope.launch {
 		val found = AtomicInteger(0)
+		val searched = AtomicInteger(0)
 		status.show(context.getString(R.string.msg_recursive_shuffle_loading))
 		val progress = launch {
 			while (true) {
 				delay(SHUFFLE_PROGRESS_INTERVAL)
 				val count = found.get()
-				if (count > 0) status.show(context.getString(R.string.msg_recursive_shuffle_progress, count))
+				val folders = searched.get()
+				when {
+					// Folders are counted too, the first ones often hold only other folders
+					folders > 0 -> status.show(context.getString(R.string.msg_recursive_shuffle_progress_folders, count, folders))
+					count > 0 -> status.show(context.getString(R.string.msg_recursive_shuffle_progress, count))
+				}
 			}
 		}
 
@@ -112,9 +118,9 @@ fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
 			if (isLibrary) {
 				// Only counted here; the player asks for one item at a time
 				val (photos, videos, songs) = coroutineScope {
-					val photos = async { count(api, folderId, itemType = BaseItemKind.PHOTO) }
-					val videos = async { count(api, folderId, mediaType = MediaType.VIDEO) }
-					val songs = async { count(api, folderId, itemType = BaseItemKind.AUDIO) }
+					val photos = async { count(api, folderId, itemType = BaseItemKind.PHOTO).also(found::addAndGet) }
+					val videos = async { count(api, folderId, mediaType = MediaType.VIDEO).also(found::addAndGet) }
+					val songs = async { count(api, folderId, itemType = BaseItemKind.AUDIO).also(found::addAndGet) }
 					Triple(photos.await(), videos.await(), songs.await())
 				}
 				Timber.i("Recursive shuffle of library $folderId found $photos photos, $videos videos, $songs songs")
@@ -130,7 +136,7 @@ fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
 			} else {
 				// Collecting and shuffling a long list is kept off the thread that draws the screen
 				val (ids, onlyVideos) = withContext(Dispatchers.Default) {
-					walkFolders(folderId, found) { id -> listFolder(api, id) }.let { (ids, onlyVideos) -> ids.shuffled() to onlyVideos }
+					walkFolders(folderId, found, searched) { id -> listFolder(api, id) }.let { (ids, onlyVideos) -> ids.shuffled() to onlyVideos }
 				}
 				Timber.i("Recursive shuffle of folder $folderId found ${ids.size} items, only videos: $onlyVideos")
 				when {
@@ -205,6 +211,7 @@ private class ShuffleStatus(private val parent: View) {
 	private val text = TextView(parent.context).apply {
 		setTextColor(Color.WHITE)
 		textSize = 18f
+		maxLines = 1
 		val padding = (16 * resources.displayMetrics.density).toInt()
 		setPadding(padding, padding / 2, padding, padding / 2)
 		background = GradientDrawable().apply {
@@ -220,8 +227,13 @@ private class ShuffleStatus(private val parent: View) {
 
 	fun show(message: String) {
 		text.text = message
-		// A showing popup resizes itself to the new text
-		if (!popup.isShowing && parent.isAttachedToWindow) {
+		// Make room for the new text, a longer message must not lose its end
+		text.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+		if (popup.isShowing) {
+			popup.update(text.measuredWidth, text.measuredHeight)
+		} else if (parent.isAttachedToWindow) {
+			popup.width = text.measuredWidth
+			popup.height = text.measuredHeight
 			val offset = (48 * parent.resources.displayMetrics.density).toInt()
 			popup.showAtLocation(parent, Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, offset)
 		}
@@ -244,7 +256,8 @@ private const val SHUFFLE_PAGE_SIZE = 2000
 
 /**
  * IDs of every photo, video and song in [folderId] and all of its subfolders, found by listing one
- * folder at a time. [found] counts them as they come in, for the progress message. Also says
+ * folder at a time. [found] counts them as they come in and [searched]
+ * counts the folders, for the progress message. Also says
  * whether every one of them is a video.
  *
  * Recursive searches below a subfolder take the server minutes on large servers, even for a
@@ -257,6 +270,7 @@ private const val SHUFFLE_PAGE_SIZE = 2000
 internal suspend fun walkFolders(
 	folderId: UUID,
 	found: AtomicInteger,
+	searched: AtomicInteger,
 	list: suspend (UUID) -> Pair<List<UUID>, List<Pair<UUID, MediaType?>>>,
 ): Pair<List<UUID>, Boolean> = coroutineScope {
 	val permits = Semaphore(SHUFFLE_PARALLEL_FOLDERS)
@@ -275,7 +289,10 @@ internal suspend fun walkFolders(
 						Timber.w(err, "Unable to list folder $id, trying again")
 						list(id)
 					}
-				}.also { found.addAndGet(it.second.size) }
+				}.also {
+					found.addAndGet(it.second.size)
+					searched.incrementAndGet()
+				}
 			}
 		}.awaitAll()
 

@@ -43,6 +43,7 @@
     <string name="msg_recursive_shuffle_loading">Gathering media to shuffle…</string>
     <string name="msg_recursive_shuffle_preparing_videos">Preparing videos…</string>
     <string name="msg_recursive_shuffle_progress">Gathering media to shuffle… %1$d found</string>
+    <string name="msg_recursive_shuffle_progress_folders">Gathering media to shuffle… %1$d found, %2$d folders searched</string>
     <string name="msg_recursive_shuffle_count_failed">Shuffle could not look through this folder: %1$s</string>
     <string name="lbl_open_containing_folder">Open the folder this is in</string>
     <string name="msg_opening_folder">Opening folder…</string>

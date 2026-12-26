@@ -19,8 +19,9 @@ class ShufflePhotoFoldersTests : FunSpec({
 		// 120 folders with 100 albums each
 		val folders = albums.keys.chunked(100).associateBy { UUID.randomUUID() }
 		val found = AtomicInteger()
+		val searched = AtomicInteger()
 
-		val (ids, onlyVideos) = walkFolders(root, found) { id ->
+		val (ids, onlyVideos) = walkFolders(root, found, searched) { id ->
 			when (id) {
 				root -> folders.keys.toList() to emptyList()
 				in folders -> folders.getValue(id) to emptyList()
@@ -30,6 +31,7 @@ class ShufflePhotoFoldersTests : FunSpec({
 
 		ids shouldContainExactlyInAnyOrder albums.values.flatten().map { it.first }
 		found.get() shouldBe 12_000
+		searched.get() shouldBe 1 + 120 + 12_000
 		onlyVideos shouldBe false
 	}
 
@@ -38,9 +40,30 @@ class ShufflePhotoFoldersTests : FunSpec({
 		val child = UUID.randomUUID()
 		val photos = mapOf(root to photo(), child to photo())
 
-		val (ids, _) = walkFolders(root, AtomicInteger()) { id -> listOf(root, child) to listOf(photos.getValue(id)) }
+		val (ids, _) = walkFolders(root, AtomicInteger(), AtomicInteger()) { id -> listOf(root, child) to listOf(photos.getValue(id)) }
 
 		ids shouldContainExactlyInAnyOrder photos.values.map { it.first }
+	}
+
+	test("Progress is visible while the first folders hold only other folders") {
+		val root = UUID.randomUUID()
+		val child = UUID.randomUUID()
+		val album = UUID.randomUUID()
+		val found = AtomicInteger()
+		val searched = AtomicInteger()
+		val progress = mutableListOf<Pair<Int, Int>>()
+
+		walkFolders(root, found, searched) { id ->
+			progress += found.get() to searched.get()
+			when (id) {
+				root -> listOf(child) to emptyList()
+				child -> listOf(album) to emptyList()
+				else -> emptyList<UUID>() to listOf(photo(), photo())
+			}
+		}
+
+		progress shouldBe listOf(0 to 0, 0 to 1, 0 to 2)
+		(found.get() to searched.get()) shouldBe (2 to 3)
 	}
 
 	test("A folder that fails is tried once more") {
@@ -48,14 +71,14 @@ class ShufflePhotoFoldersTests : FunSpec({
 		val photo = photo()
 		val attempts = ConcurrentHashMap<UUID, Int>()
 
-		val (ids, _) = walkFolders(root, AtomicInteger()) { id ->
+		val (ids, _) = walkFolders(root, AtomicInteger(), AtomicInteger()) { id ->
 			if (attempts.merge(id, 1, Int::plus) == 1) throw ApiClientException("busy")
 			emptyList<UUID>() to listOf(photo)
 		}
 		ids shouldBe listOf(photo.first)
 
 		shouldThrow<ApiClientException> {
-			walkFolders(root, AtomicInteger()) { throw ApiClientException("down") }
+			walkFolders(root, AtomicInteger(), AtomicInteger()) { throw ApiClientException("down") }
 		}
 	}
 })
