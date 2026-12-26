@@ -99,7 +99,7 @@ class SearchViewModel(
 			searchJob = viewModelScope.launch {
 				delay(debounce)
 				if (folder.isLibraryRoot) searchLibrary(folder, trimmed)
-				else searchFolder(folder.id, trimmed)
+				else searchFolder(folder, trimmed)
 			}
 			return true
 		}
@@ -136,12 +136,12 @@ class SearchViewModel(
 		folder = newFolder
 
 		// Reading the folders takes a while when there are many, so it starts before anything is typed
-		if (!newFolder.isLibraryRoot) startIndex(newFolder.id)
+		if (!newFolder.isLibraryRoot) startIndex(newFolder)
 	}
 
-	private fun startIndex(folderId: UUID) = FolderSearchIndex(list = searchRepository::listFolder).also { index ->
+	private fun startIndex(folder: BaseItemDto) = FolderSearchIndex(list = searchRepository::listFolder).also { index ->
 		folderIndex = index
-		viewModelScope.launch { index.build(folderId) }
+		viewModelScope.launch { index.build(folder.id, folder.name.orEmpty()) }
 	}
 
 	/**
@@ -185,10 +185,11 @@ class SearchViewModel(
 	 * The server can take minutes to search below a folder that is not a library. The app reads the names in all of its
 	 * folders once instead and searches those itself. Results are added while the folders are still being read.
 	 */
-	private suspend fun searchFolder(folderId: UUID, query: String) {
-		// Read again what could not be read for an earlier search
-		val index = folderIndex?.takeUnless { it.progress.value.let { progress -> progress.finished && progress.failed > 0 } }
-			?: startIndex(folderId)
+	private suspend fun searchFolder(folder: BaseItemDto, query: String) {
+		val index = folderIndex ?: startIndex(folder)
+		// Try again what could not be read for an earlier search
+		if (index.reopen()) viewModelScope.launch { index.retryFailed() }
+
 		val matches = FolderSearchMatches(query, folderSearchGroups, FOLDER_SEARCH_LIMIT)
 		val details = mutableMapOf<UUID, BaseItemDto>()
 		var position = 0
@@ -214,6 +215,7 @@ class SearchViewModel(
 					found = found,
 					failed = progress.failed + if (loaded.isFailure) 1 else 0,
 					error = progress.error ?: loaded.exceptionOrNull(),
+					folderName = progress.failedFolder,
 				)
 				return
 			}
@@ -222,8 +224,8 @@ class SearchViewModel(
 		}
 	}
 
-	private fun finishedStatus(found: List<SearchResultGroup>, failed: Int, error: Throwable?) = when {
-		error != null -> FolderSearchStatus.Incomplete(failed, describe(error))
+	private fun finishedStatus(found: List<SearchResultGroup>, failed: Int, error: Throwable?, folderName: String? = null) = when {
+		error != null -> FolderSearchStatus.Incomplete(failed, describe(error), folderName)
 		found.all { it.items.isEmpty() } -> FolderSearchStatus.NothingFound
 		else -> null
 	}

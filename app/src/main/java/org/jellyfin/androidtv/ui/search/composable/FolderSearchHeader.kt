@@ -46,7 +46,14 @@ fun FolderSearchHeader(
 			else stringResource(R.string.msg_folder_search_searching)
 		FolderSearchStatus.NothingFound -> stringResource(R.string.msg_folder_search_nothing_found)
 		is FolderSearchStatus.Incomplete ->
-			stringResource(R.string.msg_folder_search_incomplete, status.failed, status.reason)
+			if (status.folderName == null) stringResource(R.string.msg_folder_search_incomplete, status.failed, status.reason)
+			else stringResource(R.string.msg_folder_search_unreadable_folders, status.failed, status.folderName, status.reason)
 	}
-	if (statusText != null) Text(text = statusText, style = style, maxLines = 1)
+	if (statusText != null) Text(
+		text = statusText,
+		style = style,
+		maxLines = 2,
+		overflow = TextOverflow.Ellipsis,
+		modifier = Modifier.weight(1f, fill = false),
+	)
 }

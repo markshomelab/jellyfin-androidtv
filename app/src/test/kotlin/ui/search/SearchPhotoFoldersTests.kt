@@ -13,7 +13,7 @@ import kotlin.time.Duration
 
 class SearchPhotoFoldersTests : FunSpec({
 	fun entry(name: String, type: BaseItemKind = BaseItemKind.PHOTO) =
-		FolderSearchEntry(UUID.randomUUID(), normalizeSearchText(name), type, isFolder = type != BaseItemKind.PHOTO)
+		FolderSearchEntry(UUID.randomUUID(), normalizeSearchText(name), type, name.takeIf { type != BaseItemKind.PHOTO })
 
 	fun folder(name: String) = entry(name, BaseItemKind.FOLDER)
 
@@ -40,11 +40,11 @@ class SearchPhotoFoldersTests : FunSpec({
 			beach.id to listOf(photo, trips),
 		)
 
-		val index = FolderSearchIndex(retryDelay = Duration.ZERO) { id ->
+		val index = FolderSearchIndex(retryDelay = Duration.ZERO) { id, _ ->
 			reads.merge(id, 1, Int::plus)
 			contents.getValue(id)
 		}
-		index.build(root)
+		index.build(root, "Root")
 
 		val matches = FolderSearchMatches("BEACH", groups, limit = 10)
 		matches.add(index.entriesFrom(0))
@@ -59,19 +59,20 @@ class SearchPhotoFoldersTests : FunSpec({
 		val working = folder("Working")
 		val photo = entry("photo.jpg")
 
-		val index = FolderSearchIndex(retryDelay = Duration.ZERO) { id ->
+		val index = FolderSearchIndex(retryDelay = Duration.ZERO) { id, _ ->
 			when (id) {
 				root -> listOf(broken, working)
 				working.id -> listOf(photo)
 				else -> throw ApiClientException("busy")
 			}
 		}
-		index.build(root)
+		index.build(root, "Root")
 
 		index.entriesFrom(0) shouldContainExactlyInAnyOrder listOf(broken, working, photo)
 		val progress = index.progress.value
 		progress.folders shouldBe 2
 		progress.failed shouldBe 1
+		progress.failedFolder shouldBe "Broken"
 		progress.error?.message shouldBe "busy"
 		progress.finished shouldBe true
 	}
@@ -82,16 +83,60 @@ class SearchPhotoFoldersTests : FunSpec({
 		val photo = entry("photo.jpg")
 		var failures = 2
 
-		val index = FolderSearchIndex(retryDelay = Duration.ZERO) { id ->
+		val index = FolderSearchIndex(retryDelay = Duration.ZERO) { id, _ ->
 			when (id) {
 				root -> if (failures-- > 0) throw ApiClientException("busy") else listOf(album)
 				else -> listOf(photo)
 			}
 		}
-		index.build(root)
+		index.build(root, "Root")
 
 		index.entriesFrom(0) shouldBe listOf(album, photo)
 		index.progress.value shouldBe FolderSearchIndex.Progress(folders = 2, finished = true)
+	}
+
+	test("A folder that keeps failing is asked for in another way") {
+		val root = UUID.randomUUID()
+		val photo = entry("photo.jpg")
+
+		val index = FolderSearchIndex(retryDelay = Duration.ZERO) { _, isRetry ->
+			if (isRetry) listOf(photo) else throw ApiClientException("unknown item")
+		}
+		index.build(root, "Root")
+
+		index.entriesFrom(0) shouldBe listOf(photo)
+		index.progress.value shouldBe FolderSearchIndex.Progress(folders = 1, finished = true)
+	}
+
+	test("A later search only reads the folders that failed") {
+		val root = UUID.randomUUID()
+		val broken = folder("Broken")
+		val photo = entry("photo.jpg")
+		val reads = mutableListOf<UUID>()
+		var works = false
+
+		val index = FolderSearchIndex(retryDelay = Duration.ZERO) { id, _ ->
+			reads += id
+			when {
+				id == root -> listOf(broken)
+				works -> listOf(photo)
+				else -> throw ApiClientException("busy")
+			}
+		}
+		index.reopen() shouldBe false
+		index.build(root, "Root")
+		index.progress.value.failed shouldBe 1
+
+		reads.clear()
+		works = true
+		index.reopen() shouldBe true
+		index.progress.value.finished shouldBe false
+		index.retryFailed()
+
+		reads shouldBe listOf(broken.id)
+		index.entriesFrom(0) shouldBe listOf(broken, photo)
+		index.progress.value shouldBe FolderSearchIndex.Progress(folders = 2, finished = true)
+		index.reopen() shouldBe false
 	}
 
 	test("A photo library is not searched for films and music") {

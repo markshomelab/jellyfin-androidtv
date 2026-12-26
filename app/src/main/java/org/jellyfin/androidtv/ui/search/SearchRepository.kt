@@ -9,6 +9,7 @@ import org.jellyfin.sdk.api.client.exception.ApiClientException
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.ItemFilter
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.MediaType
 import org.jellyfin.sdk.model.api.request.GetItemsRequest
@@ -29,8 +30,12 @@ interface SearchRepository {
 		limit: Int,
 	): Result<List<BaseItemDto>>
 
-	/** Everything directly in the folder [folderId], including its subfolders. */
-	suspend fun listFolder(folderId: UUID): List<FolderSearchEntry>
+	/**
+	 * Everything directly in the folder [folderId], including its subfolders. With [separately] the subfolders and the
+	 * media are requested one after the other, like the folder shuffle does, so an item of another kind that the server
+	 * or the app can't handle does not make the folder unreadable.
+	 */
+	suspend fun listFolder(folderId: UUID, separately: Boolean): List<FolderSearchEntry>
 
 	/** The details of the items with [ids], in the same order. Items that no longer exist are left out. */
 	suspend fun getItems(ids: List<UUID>): Result<List<BaseItemDto>>
@@ -103,22 +108,42 @@ class SearchRepositoryImpl(
 		Result.failure(e)
 	}
 
-	override suspend fun listFolder(folderId: UUID): List<FolderSearchEntry> = withContext(Dispatchers.IO) {
+	override suspend fun listFolder(folderId: UUID, separately: Boolean): List<FolderSearchEntry> = withContext(Dispatchers.IO) {
+		if (separately) {
+			val folders = listPages(GetItemsRequest(parentId = folderId, filters = setOf(ItemFilter.IS_FOLDER)))
+			val media = listPages(
+				GetItemsRequest(
+					parentId = folderId,
+					filters = setOf(ItemFilter.IS_NOT_FOLDER),
+					mediaTypes = setOf(MediaType.PHOTO, MediaType.VIDEO, MediaType.AUDIO),
+				)
+			)
+			folders + media
+		} else {
+			listPages(GetItemsRequest(parentId = folderId))
+		}
+	}
+
+	private suspend fun listPages(request: GetItemsRequest): List<FolderSearchEntry> {
 		val entries = mutableListOf<FolderSearchEntry>()
 		do {
 			val page = patientApi.get().itemsApi.getItems(
-				parentId = folderId,
-				recursive = false,
-				sortBy = listOf(ItemSortBy.SORT_NAME),
-				startIndex = entries.size,
-				limit = FOLDER_PAGE_SIZE,
-				enableImages = false,
-				enableUserData = false,
-				enableTotalRecordCount = false,
+				request.copy(
+					recursive = false,
+					sortBy = listOf(ItemSortBy.SORT_NAME),
+					startIndex = entries.size,
+					limit = FOLDER_PAGE_SIZE,
+					enableImages = false,
+					enableUserData = false,
+					enableTotalRecordCount = false,
+				)
 			).content.items
-			entries += page.map { FolderSearchEntry(it.id, normalizeSearchText(it.name.orEmpty()), it.type, it.isFolder == true) }
+			entries += page.map {
+				val name = it.name.orEmpty()
+				FolderSearchEntry(it.id, normalizeSearchText(name), it.type, if (it.isFolder == true) name else null)
+			}
 		} while (page.size == FOLDER_PAGE_SIZE)
-		entries
+		return entries
 	}
 
 	override suspend fun getItems(ids: List<UUID>): Result<List<BaseItemDto>> = try {
