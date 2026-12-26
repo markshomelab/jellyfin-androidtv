@@ -572,6 +572,12 @@ fun ItemRowAdapter.retrieveItems(
 	startIndex: Int,
 	batchSize: Int
 ) {
+	val request = query.copy(
+		startIndex = startIndex,
+		limit = batchSize,
+	)
+	val earlyResponse = takeEarlyItems()?.takeFor(request)
+
 	if (getStableRandomOrder() && query.sortBy?.contains(ItemSortBy.RANDOM) == true) {
 		retrieveItemsInStableRandomOrder(api, query, startIndex, batchSize)
 		return
@@ -579,13 +585,8 @@ fun ItemRowAdapter.retrieveItems(
 
 	ProcessLifecycleOwner.get().lifecycleScope.launch {
 		runCatching {
-			val response = withContext(Dispatchers.IO) {
-				api.itemsApi.getItems(
-					query.copy(
-						startIndex = startIndex,
-						limit = batchSize,
-					)
-				).content
+			val response = earlyResponse?.await() ?: withContext(Dispatchers.IO) {
+				api.itemsApi.getItems(request).content
 			}
 
 			totalItems = response.totalRecordCount

@@ -33,6 +33,7 @@ import org.jellyfin.androidtv.ui.player.photo.PendingPhotoShuffle
 import org.jellyfin.sdk.Jellyfin
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.HttpClientOptions
+import org.jellyfin.sdk.api.client.exception.ApiClientException
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -129,7 +130,7 @@ fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
 			} else {
 				// Collecting and shuffling a long list is kept off the thread that draws the screen
 				val (ids, onlyVideos) = withContext(Dispatchers.Default) {
-					walkFolders(api, folderId, found).let { (ids, onlyVideos) -> ids.shuffled() to onlyVideos }
+					walkFolders(folderId, found) { id -> listFolder(api, id) }.let { (ids, onlyVideos) -> ids.shuffled() to onlyVideos }
 				}
 				Timber.i("Recursive shuffle of folder $folderId found ${ids.size} items, only videos: $onlyVideos")
 				when {
@@ -232,11 +233,6 @@ private class ShuffleStatus(private val parent: View) {
 }
 
 /**
- * Most subfolders opened when walking a folder tree, to bound the number of requests.
- */
-private const val SHUFFLE_MAX_FOLDERS = 5000
-
-/**
  * Folders listed at the same time when walking a folder tree.
  */
 private const val SHUFFLE_PARALLEL_FOLDERS = 4
@@ -254,29 +250,36 @@ private const val SHUFFLE_PAGE_SIZE = 2000
  * Recursive searches below a subfolder take the server minutes on large servers, even for a
  * folder of under 100 items. Listing a single folder's direct contents is answered from the
  * server's memory and is fast. Only IDs are kept (16 bytes each), never full item details.
+ *
+ * Every folder is opened, however many there are, and each only once. [list] reads one folder. A long search makes
+ * thousands of requests, so a failed one is tried once more before the search is given up.
  */
-private suspend fun walkFolders(
-	api: ApiClient,
+internal suspend fun walkFolders(
 	folderId: UUID,
 	found: AtomicInteger,
+	list: suspend (UUID) -> Pair<List<UUID>, List<Pair<UUID, MediaType?>>>,
 ): Pair<List<UUID>, Boolean> = coroutineScope {
 	val permits = Semaphore(SHUFFLE_PARALLEL_FOLDERS)
 	val ids = mutableListOf<UUID>()
 	var onlyVideos = true
 	var pending = listOf(folderId)
-	var opened = 0
+	val known = hashSetOf(folderId)
 
-	while (pending.isNotEmpty() && opened < SHUFFLE_MAX_FOLDERS) {
-		val level = pending.take(SHUFFLE_MAX_FOLDERS - opened)
-		opened += level.size
-
-		val results = level.map { id ->
+	while (pending.isNotEmpty()) {
+		val results = pending.map { id ->
 			async(Dispatchers.IO) {
-				permits.withPermit { listFolder(api, id) }.also { found.addAndGet(it.second.size) }
+				permits.withPermit {
+					try {
+						list(id)
+					} catch (err: ApiClientException) {
+						Timber.w(err, "Unable to list folder $id, trying again")
+						list(id)
+					}
+				}.also { found.addAndGet(it.second.size) }
 			}
 		}.awaitAll()
 
-		pending = results.flatMap { it.first }
+		pending = results.flatMap { it.first }.filter { known.add(it) }
 		results.forEach { (_, media) ->
 			media.forEach { (id, mediaType) ->
 				ids += id

@@ -51,6 +51,8 @@ import org.jellyfin.androidtv.ui.player.photo.FolderOpeningNotice;
 import org.jellyfin.androidtv.ui.player.photo.GridPhotoOrderKt;
 import org.jellyfin.androidtv.ui.AlphaPickerView;
 import org.jellyfin.androidtv.ui.itemhandling.BaseRowItem;
+import org.jellyfin.androidtv.ui.itemhandling.EarlyGridItems;
+import org.jellyfin.androidtv.ui.itemhandling.EarlyGridItemsKt;
 import org.jellyfin.androidtv.ui.itemhandling.ItemLauncher;
 import org.jellyfin.androidtv.ui.itemhandling.ItemRowAdapter;
 import org.jellyfin.androidtv.ui.itemhandling.ItemRowAdapterHelperKt;
@@ -104,6 +106,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
     private UUID mParentId;
     private BaseItemDto mFolder;
     private LibraryPreferences libraryPreferences;
+    private EarlyGridItems mEarlyItems = null;
 
     private HorizontalGridBrowseBinding binding;
     private ItemRowAdapter mAdapter;
@@ -132,6 +135,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
     private final int MIN_NUM_CARDS = 5; // minimum number of visible cards we allow, this results in more empty space
     private final double CARD_SPACING_PCT = 1.0; // 100% expressed as relative to the padding_left/top, which depends on the mCardFocusScale and AspectRatio
     private final double CARD_SPACING_HORIZONTAL_BANNER_PCT = 0.5; // 50% allow horizontal card overlapping for banners, otherwise spacing is too large
+    private static final int ITEMS_PER_REQUEST = 100;
     private final int VIEW_SELECT_UPDATE_DELAY = 250; // delay in ms until we update the top-row info for a selected item
 
     private boolean mFitRows = false; // vertical grid only: fill each row with as many pictures as fit
@@ -153,6 +157,11 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
         mFolder = Json.Default.decodeFromString(BaseItemDto.Companion.serializer(), getArguments().getString(Extras.Folder));
         mParentId = mFolder.getId();
         mainTitle = mFolder.getName();
+        // Loading the display settings of a folder waits for the server, request its first items in the meantime
+        boolean isLibrary = mFolder.getType() == BaseItemKind.USER_VIEW || mFolder.getType() == BaseItemKind.COLLECTION_FOLDER;
+        if (!isLibrary && !preferencesRepository.getValue().hasLibraryPreferences(Objects.requireNonNull(mFolder.getDisplayPreferencesId()))) {
+            mEarlyItems = EarlyGridItemsKt.requestGridItemsEarly(api.getValue(), mFolder, ITEMS_PER_REQUEST);
+        }
         libraryPreferences = preferencesRepository.getValue().getLibraryPreferences(Objects.requireNonNull(mFolder.getDisplayPreferencesId()));
         mPosterSizeSetting = libraryPreferences.get(LibraryPreferences.Companion.getPosterSize());
         mImageType = libraryPreferences.get(LibraryPreferences.Companion.getImageType());
@@ -670,7 +679,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
             chunkSize = Math.min(mCardsScreenEst + mCardsScreenStride, 150); // cap at 150
             Timber.d("buildAdapter adjusting chunkSize to <%s> screenEst <%s>", chunkSize, mCardsScreenEst);
         }
-        chunkSize=100;
+        chunkSize = ITEMS_PER_REQUEST;
 
         switch (mRowDef.getQueryType()) {
             case NextUp:
@@ -704,6 +713,8 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
                 mAdapter = new ItemRowAdapter(requireContext(), mRowDef.getQuery(), chunkSize, mRowDef.getPreferParentThumb(), mRowDef.isStaticHeight(), mCardPresenter, null);
                 // Library grids shuffle once on the device when sorted by Random, so paging has no repeats or gaps
                 mAdapter.setStableRandomOrder(true);
+                mAdapter.setEarlyItems(mEarlyItems);
+                mEarlyItems = null;
                 break;
         }
         mDirty = false;
