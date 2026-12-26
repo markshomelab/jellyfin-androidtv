@@ -11,15 +11,33 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.ui.player.photo.isLibraryRoot
+import org.jellyfin.sdk.api.client.exception.InvalidStatusException
+import org.jellyfin.sdk.api.client.exception.TimeoutException
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.CollectionType
 import java.util.UUID
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+
+/** What can be found in a folder. */
+private val folderSearchGroups = mapOf(
+	R.string.lbl_folders to setOf(BaseItemKind.FOLDER, BaseItemKind.PHOTO_ALBUM),
+	R.string.photos to setOf(BaseItemKind.PHOTO),
+	R.string.lbl_videos to setOf(BaseItemKind.VIDEO),
+	R.string.lbl_movies to setOf(BaseItemKind.MOVIE),
+	R.string.lbl_series to setOf(BaseItemKind.SERIES),
+	R.string.lbl_episodes to setOf(BaseItemKind.EPISODE),
+	R.string.lbl_artists to setOf(BaseItemKind.MUSIC_ARTIST),
+	R.string.lbl_albums to setOf(BaseItemKind.MUSIC_ALBUM),
+	R.string.lbl_songs to setOf(BaseItemKind.AUDIO),
+)
 
 class SearchViewModel(
 	private val searchRepository: SearchRepository
@@ -47,21 +65,11 @@ class SearchViewModel(
 		/** Most results per group in a folder. */
 		private const val FOLDER_SEARCH_LIMIT = 100
 
+		/** Kinds searched at the same time in a library. */
+		private const val PARALLEL_LIBRARY_SEARCHES = 2
+
 		/** How often results are added while the folders are still being read. */
 		private val FOLDER_SEARCH_INTERVAL = 1.seconds
-
-		/** What can be found in a folder. */
-		private val folderSearchGroups = mapOf(
-			R.string.lbl_folders to setOf(BaseItemKind.FOLDER, BaseItemKind.PHOTO_ALBUM),
-			R.string.photos to setOf(BaseItemKind.PHOTO),
-			R.string.lbl_videos to setOf(BaseItemKind.VIDEO),
-			R.string.lbl_movies to setOf(BaseItemKind.MOVIE),
-			R.string.lbl_series to setOf(BaseItemKind.SERIES),
-			R.string.lbl_episodes to setOf(BaseItemKind.EPISODE),
-			R.string.lbl_artists to setOf(BaseItemKind.MUSIC_ARTIST),
-			R.string.lbl_albums to setOf(BaseItemKind.MUSIC_ALBUM),
-			R.string.lbl_songs to setOf(BaseItemKind.AUDIO),
-		)
 	}
 
 	private var searchJob: Job? = null
@@ -90,7 +98,7 @@ class SearchViewModel(
 		if (folder != null) {
 			searchJob = viewModelScope.launch {
 				delay(debounce)
-				if (folder.isLibraryRoot) searchLibrary(folder.id, trimmed)
+				if (folder.isLibraryRoot) searchLibrary(folder, trimmed)
 				else searchFolder(folder.id, trimmed)
 			}
 			return true
@@ -131,24 +139,46 @@ class SearchViewModel(
 		if (!newFolder.isLibraryRoot) startIndex(newFolder.id)
 	}
 
-	private fun startIndex(folderId: UUID) = FolderSearchIndex(searchRepository::listFolder).also { index ->
+	private fun startIndex(folderId: UUID) = FolderSearchIndex(list = searchRepository::listFolder).also { index ->
 		folderIndex = index
 		viewModelScope.launch { index.build(folderId) }
 	}
 
 	/**
-	 * The server answers searches in a whole library quickly.
+	 * The server answers searches in a whole library a lot quicker than below other folders, but every group is a search
+	 * of its own that can take a while. Groups are shown as soon as they are there.
 	 */
-	private suspend fun searchLibrary(folderId: UUID, query: String) = coroutineScope {
+	private suspend fun searchLibrary(library: BaseItemDto, query: String) = coroutineScope {
 		_folderSearchStatus.value = FolderSearchStatus.Searching(0)
 
-		val results = folderSearchGroups.map { (stringRes, itemKinds) ->
-			async { stringRes to searchRepository.search(query, itemKinds, folderId, FOLDER_SEARCH_LIMIT) }
-		}.awaitAll()
+		val permits = Semaphore(PARALLEL_LIBRARY_SEARCHES)
+		val results = mutableMapOf<Int, List<BaseItemDto>>()
+		fun found() = folderSearchGroups.keys.map { SearchResultGroup(it, results[it].orEmpty()) }
 
-		val found = results.map { (stringRes, result) -> SearchResultGroup(stringRes, result.getOrNull().orEmpty()) }
-		_searchResultsFlow.value = found
-		_folderSearchStatus.value = finishedStatus(found, incomplete = results.any { (_, result) -> result.isFailure })
+		val errors = librarySearchGroups(library.collectionType).map { (stringRes, itemKinds) ->
+			async {
+				val result = permits.withPermit {
+					tryTwice { searchRepository.searchLibrary(library.id, query, itemKinds, FOLDER_SEARCH_LIMIT) }
+				}
+				val items = result.getOrNull().orEmpty()
+				if (items.isNotEmpty()) {
+					results[stringRes] = items
+					_searchResultsFlow.value = found()
+				}
+				result.exceptionOrNull()
+			}
+		}.awaitAll().filterNotNull()
+
+		_searchResultsFlow.value = found()
+		_folderSearchStatus.value = finishedStatus(found(), errors.size, errors.lastOrNull())
+	}
+
+	/** Run [request] again when it fails, but not after a timeout: that already took minutes. */
+	private suspend fun <T> tryTwice(request: suspend () -> Result<T>): Result<T> {
+		val result = request()
+		if (result.isSuccess || result.exceptionOrNull() is TimeoutException) return result
+		delay(FOLDER_SEARCH_INTERVAL)
+		return request()
 	}
 
 	/**
@@ -172,7 +202,7 @@ class SearchViewModel(
 			withContext(Dispatchers.Default) { matches.add(entries) }
 
 			val missing = matches.ids.values.flatten().filterNot { it in details }
-			val loaded = if (missing.isEmpty()) Result.success(emptyList()) else searchRepository.getItems(missing)
+			val loaded = if (missing.isEmpty()) Result.success(emptyList()) else tryTwice { searchRepository.getItems(missing) }
 			loaded.getOrNull()?.associateByTo(details) { it.id }
 
 			val found = matches.ids.map { (stringRes, ids) -> SearchResultGroup(stringRes, ids.mapNotNull { details[it] }) }
@@ -180,7 +210,11 @@ class SearchViewModel(
 			first = false
 
 			if (progress.finished) {
-				_folderSearchStatus.value = finishedStatus(found, incomplete = progress.failed > 0 || loaded.isFailure)
+				_folderSearchStatus.value = finishedStatus(
+					found = found,
+					failed = progress.failed + if (loaded.isFailure) 1 else 0,
+					error = progress.error ?: loaded.exceptionOrNull(),
+				)
 				return
 			}
 			_folderSearchStatus.value = FolderSearchStatus.Searching(progress.folders)
@@ -188,9 +222,31 @@ class SearchViewModel(
 		}
 	}
 
-	private fun finishedStatus(found: List<SearchResultGroup>, incomplete: Boolean) = when {
-		incomplete -> FolderSearchStatus.Incomplete
+	private fun finishedStatus(found: List<SearchResultGroup>, failed: Int, error: Throwable?) = when {
+		error != null -> FolderSearchStatus.Incomplete(failed, describe(error))
 		found.all { it.items.isEmpty() } -> FolderSearchStatus.NothingFound
 		else -> null
 	}
+
+	/** A short technical reason, so a problem can be recognized from the screen. */
+	private fun describe(error: Throwable) = when (error) {
+		is InvalidStatusException -> "HTTP ${error.status}"
+		else -> error.javaClass.simpleName.removeSuffix("Exception")
+	}
+}
+
+/**
+ * What can be found in a library of [type]. Leaves out what such a library does not hold, because every kind is a search of
+ * its own through the whole library.
+ */
+fun librarySearchGroups(type: CollectionType?): Map<Int, Set<BaseItemKind>> {
+	val labels = when (type) {
+		CollectionType.PHOTOS, CollectionType.HOMEVIDEOS -> setOf(R.string.lbl_folders, R.string.photos, R.string.lbl_videos)
+		CollectionType.MOVIES -> setOf(R.string.lbl_folders, R.string.lbl_videos, R.string.lbl_movies)
+		CollectionType.TVSHOWS -> setOf(R.string.lbl_folders, R.string.lbl_videos, R.string.lbl_series, R.string.lbl_episodes)
+		CollectionType.MUSIC -> setOf(R.string.lbl_folders, R.string.lbl_artists, R.string.lbl_albums, R.string.lbl_songs)
+		// Mixed libraries can hold anything
+		else -> return folderSearchGroups
+	}
+	return folderSearchGroups.filterKeys { it in labels }
 }

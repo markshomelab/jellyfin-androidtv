@@ -30,9 +30,8 @@ import org.jellyfin.androidtv.ui.navigation.Destinations
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.androidtv.ui.playback.PlaybackLauncher
 import org.jellyfin.androidtv.ui.player.photo.PendingPhotoShuffle
-import org.jellyfin.sdk.Jellyfin
+import org.jellyfin.androidtv.util.apiclient.PatientApi
 import org.jellyfin.sdk.api.client.ApiClient
-import org.jellyfin.sdk.api.client.HttpClientOptions
 import org.jellyfin.sdk.api.client.exception.ApiClientException
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.model.api.BaseItemDto
@@ -46,34 +45,6 @@ import timber.log.Timber
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
-
-/**
- * Searching a large folder tree for videos can take the server longer than the app's usual
- * 30 second limit, so shuffle queries get their own, more patient, API client.
- */
-private val SHUFFLE_TIMEOUT = 3.minutes
-
-private var shuffleApiCache: Pair<List<String?>, ApiClient>? = null
-
-private fun Fragment.getShuffleApi(): ApiClient {
-	val api = get<ApiClient>()
-	val key = listOf(api.baseUrl, api.accessToken)
-	shuffleApiCache?.let { (cachedKey, cachedApi) -> if (cachedKey == key) return cachedApi }
-
-	val shuffleApi = get<Jellyfin>().createApi(
-		baseUrl = api.baseUrl,
-		accessToken = api.accessToken,
-		clientInfo = api.clientInfo,
-		deviceInfo = api.deviceInfo,
-		httpClientOptions = get<HttpClientOptions>().copy(
-			requestTimeout = SHUFFLE_TIMEOUT,
-			socketTimeout = SHUFFLE_TIMEOUT,
-		),
-	)
-	shuffleApiCache = key to shuffleApi
-	return shuffleApi
-}
 
 /**
  * Play everything in [folder] and all of its subfolders, photos, videos and songs mixed together,
@@ -91,7 +62,7 @@ fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
 	val navigationRepository by inject<NavigationRepository>()
 	val playbackLauncher by inject<PlaybackLauncher>()
 	val context = requireContext()
-	val api = getShuffleApi()
+	val api = get<PatientApi>().get()
 	// Captured now, while the screen exists: after a long search it may be gone
 	val owner = viewLifecycleOwner
 	val status = ShuffleStatus(requireView())

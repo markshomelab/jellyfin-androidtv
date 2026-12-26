@@ -3,6 +3,7 @@ package org.jellyfin.androidtv.ui.search
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.data.repository.ItemRepository
+import org.jellyfin.androidtv.util.apiclient.PatientApi
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.exception.ApiClientException
 import org.jellyfin.sdk.api.client.extensions.itemsApi
@@ -18,8 +19,14 @@ interface SearchRepository {
 	suspend fun search(
 		searchTerm: String,
 		itemTypes: Collection<BaseItemKind>,
-		parentId: UUID? = null,
-		limit: Int = SEARCH_LIMIT,
+	): Result<List<BaseItemDto>>
+
+	/** Search only in the library [libraryId]. */
+	suspend fun searchLibrary(
+		libraryId: UUID,
+		searchTerm: String,
+		itemTypes: Collection<BaseItemKind>,
+		limit: Int,
 	): Result<List<BaseItemDto>>
 
 	/** Everything directly in the folder [folderId], including its subfolders. */
@@ -29,13 +36,12 @@ interface SearchRepository {
 	suspend fun getItems(ids: List<UUID>): Result<List<BaseItemDto>>
 }
 
-/** Most results per group in a search of the whole server. */
-const val SEARCH_LIMIT = 25
-
 class SearchRepositoryImpl(
-	private val apiClient: ApiClient
+	private val apiClient: ApiClient,
+	private val patientApi: PatientApi,
 ) : SearchRepository {
 	companion object {
+		private const val QUERY_LIMIT = 25
 		private const val FOLDER_PAGE_SIZE = 2000
 		private const val DETAILS_BATCH_SIZE = 50
 	}
@@ -43,13 +49,10 @@ class SearchRepositoryImpl(
 	override suspend fun search(
 		searchTerm: String,
 		itemTypes: Collection<BaseItemKind>,
-		parentId: UUID?,
-		limit: Int,
 	): Result<List<BaseItemDto>> = try {
 		var request = GetItemsRequest(
 			searchTerm = searchTerm,
-			parentId = parentId,
-			limit = limit,
+			limit = QUERY_LIMIT,
 			imageTypeLimit = 1,
 			includeItemTypes = itemTypes,
 			fields = ItemRepository.itemFields,
@@ -76,10 +79,34 @@ class SearchRepositoryImpl(
 		Result.failure(e)
 	}
 
+	override suspend fun searchLibrary(
+		libraryId: UUID,
+		searchTerm: String,
+		itemTypes: Collection<BaseItemKind>,
+		limit: Int,
+	): Result<List<BaseItemDto>> = try {
+		val result = withContext(Dispatchers.IO) {
+			patientApi.get().itemsApi.getItems(
+				parentId = libraryId,
+				searchTerm = searchTerm,
+				includeItemTypes = itemTypes,
+				limit = limit,
+				imageTypeLimit = 1,
+				fields = ItemRepository.itemFields,
+				recursive = true,
+				enableTotalRecordCount = false,
+			).content
+		}
+		Result.success(result.items)
+	} catch (e: ApiClientException) {
+		Timber.e(e, "Failed to search library $libraryId for $itemTypes")
+		Result.failure(e)
+	}
+
 	override suspend fun listFolder(folderId: UUID): List<FolderSearchEntry> = withContext(Dispatchers.IO) {
 		val entries = mutableListOf<FolderSearchEntry>()
 		do {
-			val page = apiClient.itemsApi.getItems(
+			val page = patientApi.get().itemsApi.getItems(
 				parentId = folderId,
 				recursive = false,
 				sortBy = listOf(ItemSortBy.SORT_NAME),
@@ -97,7 +124,7 @@ class SearchRepositoryImpl(
 	override suspend fun getItems(ids: List<UUID>): Result<List<BaseItemDto>> = try {
 		val items = withContext(Dispatchers.IO) {
 			ids.chunked(DETAILS_BATCH_SIZE).flatMap { batch ->
-				apiClient.itemsApi.getItems(
+				patientApi.get().itemsApi.getItems(
 					ids = batch,
 					fields = ItemRepository.itemFields,
 					imageTypeLimit = 1,

@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -14,6 +15,8 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 import timber.log.Timber
 import java.text.Normalizer
 import java.util.UUID
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** An item in a searched folder. The [name] is already prepared with [normalizeSearchText]. */
 data class FolderSearchEntry(
@@ -29,8 +32,8 @@ sealed interface FolderSearchStatus {
 	data class Searching(val folders: Int) : FolderSearchStatus
 	data object NothingFound : FolderSearchStatus
 
-	/** Finished, but the server did not answer every request. */
-	data object Incomplete : FolderSearchStatus
+	/** Finished, but [failed] requests did not work because of [reason]. */
+	data class Incomplete(val failed: Int, val reason: String) : FolderSearchStatus
 }
 
 private val accents = Regex("\\p{Mn}+")
@@ -53,14 +56,25 @@ fun normalizeSearchText(text: String): String {
 /**
  * The names of everything in a folder and all of its subfolders, read one folder at a time with [list].
  */
-class FolderSearchIndex(private val list: suspend (UUID) -> List<FolderSearchEntry>) {
+class FolderSearchIndex(
+	private val retryDelay: Duration = 2.seconds,
+	private val list: suspend (UUID) -> List<FolderSearchEntry>,
+) {
 	companion object {
 		/** Folders read at the same time. */
 		private const val PARALLEL_FOLDERS = 4
+
+		/** How many times a folder that can not be read is tried. */
+		private const val ATTEMPTS = 3
 	}
 
-	/** [folders] were read and [failed] could not be read. */
-	data class Progress(val folders: Int = 0, val failed: Int = 0, val finished: Boolean = false)
+	/** [folders] were read and [failed] could not be read, the last one because of [error]. */
+	data class Progress(
+		val folders: Int = 0,
+		val failed: Int = 0,
+		val error: ApiClientException? = null,
+		val finished: Boolean = false,
+	)
 
 	private val entries = mutableListOf<FolderSearchEntry>()
 
@@ -73,42 +87,55 @@ class FolderSearchIndex(private val list: suspend (UUID) -> List<FolderSearchEnt
 	}
 
 	/**
-	 * Read [rootId] and everything below it. Every folder is read once. A folder that fails is tried once more and then
-	 * skipped, so one bad folder does not stop the search.
+	 * Read [rootId] and everything below it. Every folder is read once. Folders that fail are tried again after all the
+	 * others, when the server is less busy, and skipped when they keep failing.
 	 */
-	suspend fun build(rootId: UUID) = coroutineScope {
-		val permits = Semaphore(PARALLEL_FOLDERS)
+	suspend fun build(rootId: UUID) {
 		val known = hashSetOf(rootId)
-		var pending = listOf(rootId)
+		var remaining = listOf(rootId)
+		var error: ApiClientException? = null
+
+		for (attempt in 1..ATTEMPTS) {
+			if (attempt > 1) delay(retryDelay)
+
+			val failures = readAll(remaining, known)
+			remaining = failures.map { it.first }
+			error = failures.lastOrNull()?.second
+			if (remaining.isEmpty()) break
+		}
+
+		_progress.update { it.copy(failed = remaining.size, error = error, finished = true) }
+	}
+
+	/** Read [folders] and everything below them that is not [known] yet. Returns the folders that failed. */
+	private suspend fun readAll(
+		folders: List<UUID>,
+		known: MutableSet<UUID>,
+	): List<Pair<UUID, ApiClientException>> = coroutineScope {
+		val permits = Semaphore(PARALLEL_FOLDERS)
+		val failures = mutableListOf<Pair<UUID, ApiClientException>>()
+		var pending = folders
 
 		while (pending.isNotEmpty()) {
-			pending = pending
-				.map { id -> async(Dispatchers.IO) { permits.withPermit { read(id) } } }
+			val results = pending
+				.map { id -> async(Dispatchers.IO) { id to permits.withPermit { read(id) } } }
 				.awaitAll()
-				.flatten()
-				.filter { known.add(it) }
+
+			results.forEach { (id, result) -> (result.exceptionOrNull() as? ApiClientException)?.let { failures += id to it } }
+			pending = results.flatMap { (_, result) -> result.getOrDefault(emptyList()) }.filter { known.add(it) }
 		}
-		_progress.update { it.copy(finished = true) }
+		failures
 	}
 
 	/** Adds what is in the folder with [id] and returns its subfolders. */
-	private suspend fun read(id: UUID): List<UUID> {
-		val found = try {
-			try {
-				list(id)
-			} catch (err: ApiClientException) {
-				Timber.w(err, "Unable to read folder $id, trying again")
-				list(id)
-			}
-		} catch (err: ApiClientException) {
-			Timber.e(err, "Unable to read folder $id, skipping it")
-			_progress.update { it.copy(failed = it.failed + 1) }
-			return emptyList()
-		}
-
+	private suspend fun read(id: UUID): Result<List<UUID>> = try {
+		val found = list(id)
 		synchronized(entries) { entries += found }
 		_progress.update { it.copy(folders = it.folders + 1) }
-		return found.filter { it.isFolder }.map { it.id }
+		Result.success(found.filter { it.isFolder }.map { it.id })
+	} catch (err: ApiClientException) {
+		Timber.w(err, "Unable to read folder $id")
+		Result.failure(err)
 	}
 }
 

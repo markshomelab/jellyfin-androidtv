@@ -6,8 +6,10 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import org.jellyfin.sdk.api.client.exception.ApiClientException
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.CollectionType
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
 
 class SearchPhotoFoldersTests : FunSpec({
 	fun entry(name: String, type: BaseItemKind = BaseItemKind.PHOTO) =
@@ -38,7 +40,7 @@ class SearchPhotoFoldersTests : FunSpec({
 			beach.id to listOf(photo, trips),
 		)
 
-		val index = FolderSearchIndex { id ->
+		val index = FolderSearchIndex(retryDelay = Duration.ZERO) { id ->
 			reads.merge(id, 1, Int::plus)
 			contents.getValue(id)
 		}
@@ -57,7 +59,7 @@ class SearchPhotoFoldersTests : FunSpec({
 		val working = folder("Working")
 		val photo = entry("photo.jpg")
 
-		val index = FolderSearchIndex { id ->
+		val index = FolderSearchIndex(retryDelay = Duration.ZERO) { id ->
 			when (id) {
 				root -> listOf(broken, working)
 				working.id -> listOf(photo)
@@ -67,7 +69,34 @@ class SearchPhotoFoldersTests : FunSpec({
 		index.build(root)
 
 		index.entriesFrom(0) shouldContainExactlyInAnyOrder listOf(broken, working, photo)
-		index.progress.value shouldBe FolderSearchIndex.Progress(folders = 2, failed = 1, finished = true)
+		val progress = index.progress.value
+		progress.folders shouldBe 2
+		progress.failed shouldBe 1
+		progress.error?.message shouldBe "busy"
+		progress.finished shouldBe true
+	}
+
+	test("A folder that fails at first is read later, with everything below it") {
+		val root = UUID.randomUUID()
+		val album = folder("Album")
+		val photo = entry("photo.jpg")
+		var failures = 2
+
+		val index = FolderSearchIndex(retryDelay = Duration.ZERO) { id ->
+			when (id) {
+				root -> if (failures-- > 0) throw ApiClientException("busy") else listOf(album)
+				else -> listOf(photo)
+			}
+		}
+		index.build(root)
+
+		index.entriesFrom(0) shouldBe listOf(album, photo)
+		index.progress.value shouldBe FolderSearchIndex.Progress(folders = 2, finished = true)
+	}
+
+	test("A photo library is not searched for films and music") {
+		librarySearchGroups(CollectionType.HOMEVIDEOS).values.flatten() shouldContainExactlyInAnyOrder
+			listOf(BaseItemKind.FOLDER, BaseItemKind.PHOTO_ALBUM, BaseItemKind.PHOTO, BaseItemKind.VIDEO)
 	}
 
 	test("Later matches are added after earlier ones, up to the limit") {
