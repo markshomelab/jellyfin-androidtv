@@ -38,14 +38,14 @@ class EarlyPhotoGridTests {
 		.copy(startIndex = 0, limit = 100)
 
 	@Test
-	fun `Items are used for an album without its own sort order`() = runBlocking {
+	fun `Items are used for an album without its own sort order`(): Unit = runBlocking {
 		val early = EarlyGridItems(createDefaultGridQuery(album, 100), scope) { result }
 
 		early.takeFor(gridQuery(ItemSortBy.SORT_NAME))?.await() shouldBe result
 	}
 
 	@Test
-	fun `Request is stopped for an album with its own sort order`() = runBlocking {
+	fun `Request is stopped for an album with its own sort order`(): Unit = runBlocking {
 		val started = CompletableDeferred<Unit>()
 		val stopped = CompletableDeferred<Unit>()
 		val early = EarlyGridItems(createDefaultGridQuery(album, 100), scope) {
