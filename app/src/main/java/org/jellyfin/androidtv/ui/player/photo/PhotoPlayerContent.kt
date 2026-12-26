@@ -37,12 +37,16 @@ import org.jellyfin.sdk.model.api.ImageType
 import org.jellyfin.sdk.model.api.MediaType
 import org.koin.compose.koinInject
 import java.io.IOException
+import java.util.UUID
 
 @Composable
 fun PhotoPlayerContent(
 	item: BaseItemDto?,
+	pausedClip: UUID? = null,
 	onClipFinished: (BaseItemDto) -> Unit = {},
 ) {
+	val currentId = item?.id
+
 	AnimatedContent(
 		targetState = item,
 		transitionSpec = {
@@ -55,6 +59,8 @@ fun PhotoPlayerContent(
 				if (item.mediaType == MediaType.AUDIO) PhotoPlayerImage(item)
 				PhotoPlayerClip(
 					item = item,
+					// Silent as soon as the next item starts to appear
+					playing = item.id == currentId && item.id != pausedClip,
 					onFinished = { onClipFinished(item) },
 				)
 			}

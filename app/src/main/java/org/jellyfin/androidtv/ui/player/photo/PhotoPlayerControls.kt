@@ -29,7 +29,7 @@ import org.koin.androidx.compose.koinViewModel
 @Composable
 fun PhotoPlayerControls() {
 	val viewModel = koinViewModel<PhotoPlayerViewModel>()
-	val presentationActive by viewModel.presentationActive.collectAsState()
+	val playing by viewModel.playing.collectAsState()
 	val currentItem by viewModel.currentItem.collectAsState()
 	val context = LocalContext.current
 
@@ -48,11 +48,8 @@ fun PhotoPlayerControls() {
 			)
 
 			PlayPauseButton(
-				presentationActive = presentationActive,
-				onSetPresentationActive = { presentationActive ->
-					if (presentationActive) viewModel.startPresentation()
-					else viewModel.stopPresentation()
-				},
+				playing = playing,
+				onClick = { viewModel.togglePresentation() },
 			)
 
 			NextButton(
@@ -107,22 +104,20 @@ private fun NextButton(
 
 @Composable
 private fun PlayPauseButton(
-	presentationActive: Boolean,
-	onSetPresentationActive: (presentationActive: Boolean) -> Unit,
+	playing: Boolean,
+	onClick: () -> Unit,
 ) {
 	val focusRequester = remember { FocusRequester() }
 	IconButton(
-		onClick = {
-			onSetPresentationActive(!presentationActive)
-		},
+		onClick = onClick,
 		modifier = Modifier
 			.focusRequester(focusRequester)
 			.onVisibilityChanged {
 				focusRequester.requestFocus()
 			}
 	) {
-		AnimatedContent(presentationActive) { presentationActive ->
-			if (presentationActive) {
+		AnimatedContent(playing) { playing ->
+			if (playing) {
 				Icon(
 					imageVector = ImageVector.vectorResource(R.drawable.ic_pause),
 					contentDescription = stringResource(R.string.lbl_pause),

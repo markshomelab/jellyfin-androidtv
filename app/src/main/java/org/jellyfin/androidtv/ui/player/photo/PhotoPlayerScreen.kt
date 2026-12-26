@@ -24,7 +24,8 @@ fun PhotoPlayerScreen() {
 	val viewModel = koinViewModel<PhotoPlayerViewModel>()
 	val item by viewModel.currentItem.collectAsState()
 	val nextItem by viewModel.nextItem.collectAsState()
-	val presentationActive by viewModel.presentationActive.collectAsState()
+	val playing by viewModel.playing.collectAsState()
+	val pausedClip by viewModel.pausedClip.collectAsState()
 	val settingsVisible by viewModel.settingsVisible.collectAsState()
 
 	val backgroundService = koinInject<BackgroundService>()
@@ -33,7 +34,7 @@ fun PhotoPlayerScreen() {
 	}
 
 	ScreensaverLock(
-		enabled = presentationActive,
+		enabled = playing,
 	)
 
 	PhotoPlayerPreload(
@@ -47,6 +48,7 @@ fun PhotoPlayerScreen() {
 	) {
 		PhotoPlayerContent(
 			item = item,
+			pausedClip = pausedClip,
 			onClipFinished = { viewModel.onClipFinished(it.id) },
 		)
 

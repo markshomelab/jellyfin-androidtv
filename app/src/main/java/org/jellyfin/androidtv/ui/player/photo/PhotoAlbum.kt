@@ -17,8 +17,8 @@ import org.jellyfin.sdk.model.api.SortOrder
 import java.util.UUID
 
 /**
- * The items the photo player steps through. Usually photos; a recursive shuffle mixes in videos
- * and songs, which the player plays through before moving on.
+ * The items the photo player steps through: photos and videos, and in a recursive shuffle also
+ * songs. The player plays videos and songs through before moving on.
  */
 interface PhotoAlbum {
 	val size: Int
@@ -148,6 +148,25 @@ class LibraryShufflePhotoAlbum(
 val photoPlayerItemFields = ItemRepository.itemFields + ItemFields.PARENT_ID
 
 /**
+ * What the photo player steps through when a photo is opened from its folder. Server item types instead of media types,
+ * so photos are found the same way as before videos were added.
+ */
+val photoPlayerFolderItemTypes = setOf(
+	BaseItemKind.PHOTO,
+	BaseItemKind.VIDEO,
+	BaseItemKind.MOVIE,
+	BaseItemKind.EPISODE,
+	BaseItemKind.MUSIC_VIDEO,
+	BaseItemKind.TRAILER,
+)
+
+/**
  * Videos and songs, which the photo player plays through instead of showing for a fixed time.
  */
 val BaseItemDto.isClip get() = mediaType == MediaType.VIDEO || mediaType == MediaType.AUDIO
+
+/**
+ * Whether something moves on by itself: the slideshow, or a video or song that was not paused and has not ended.
+ */
+fun isPhotoPlayerPlaying(presentationActive: Boolean, item: BaseItemDto?, pausedClip: UUID?, finishedClip: UUID?) =
+	presentationActive || (item != null && item.isClip && item.id != pausedClip && item.id != finishedClip)

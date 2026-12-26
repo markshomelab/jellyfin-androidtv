@@ -10,6 +10,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -33,12 +34,15 @@ import timber.log.Timber
  * Plays a video or song inside the photo player, straight from the server file (no
  * transcoding), and reports through [onFinished] when it ends or cannot be played.
  *
+ * Pauses while [playing] is false and while the app is in the background.
+ *
  * One player exists per clip on screen and is released as soon as the clip leaves the screen.
  */
 @OptIn(UnstableApi::class)
 @Composable
 fun PhotoPlayerClip(
 	item: BaseItemDto,
+	playing: Boolean,
 	onFinished: () -> Unit,
 	modifier: Modifier = Modifier,
 ) {
@@ -71,7 +75,6 @@ fun PhotoPlayerClip(
 			.build()
 			.apply {
 				setMediaItem(MediaItem.fromUri(url))
-				playWhenReady = true
 				prepare()
 			}
 	}
@@ -93,6 +96,12 @@ fun PhotoPlayerClip(
 			player.removeListener(listener)
 			player.release()
 		}
+	}
+
+	// Declared after the effect that releases the player, so it is stopped before it is released
+	LifecycleStartEffect(player, playing) {
+		player.playWhenReady = playing
+		onStopOrDispose { player.playWhenReady = false }
 	}
 
 	// Songs play without a video surface so the cover image behind them stays visible

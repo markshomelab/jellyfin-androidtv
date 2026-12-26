@@ -9,8 +9,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
@@ -22,7 +25,6 @@ import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.api.client.extensions.userLibraryApi
 import org.jellyfin.sdk.model.api.BaseItemDto
-import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.SortOrder
 import java.util.UUID
@@ -53,8 +55,8 @@ class PhotoPlayerViewModel(
 	val settingsVisible = _settingsVisible.asStateFlow()
 
 	/**
-	 * Show the photo [id] and step through the other photos in its folder, sorted by [sortBy] and [sortOrder] or, when
-	 * given, in the order of the grid it was opened from.
+	 * Show the photo [id] and step through the other photos and the videos in its folder, sorted by [sortBy] and
+	 * [sortOrder] or, when given, in the order of the grid it was opened from.
 	 */
 	suspend fun loadItem(id: UUID, sortBy: Collection<ItemSortBy>, sortOrder: SortOrder, gridOrder: GridPhotoOrder? = null) {
 		// Load requested item
@@ -63,18 +65,18 @@ class PhotoPlayerViewModel(
 		}
 		_currentItem.value = itemResponse
 
-		val photos = gridOrder?.let { loadGridPhotos(it) }?.takeIf { photos -> photos.any { it.id == id } }
+		val items = gridOrder?.let { loadGridItems(it) }?.takeIf { items -> items.any { it.id == id } }
 			?: withContext(Dispatchers.IO) {
 				api.itemsApi.getItems(
 					parentId = itemResponse.parentId,
-					includeItemTypes = setOf(BaseItemKind.PHOTO),
+					includeItemTypes = photoPlayerFolderItemTypes,
 					fields = photoPlayerItemFields,
 					sortBy = sortBy,
 					sortOrder = listOf(sortOrder),
 				).content.items
 			}
-		album = ListPhotoAlbum(photos)
-		albumIndex = photos.indexOfFirst { it.id == id }
+		album = ListPhotoAlbum(items)
+		albumIndex = items.indexOfFirst { it.id == id }
 
 		// In some rare cases the album of the image might be empty when the
 		// files are considered invalid by the server
@@ -86,17 +88,17 @@ class PhotoPlayerViewModel(
 		prepareNext(1)
 	}
 
-	private suspend fun loadGridPhotos(gridOrder: GridPhotoOrder) = withContext(Dispatchers.IO) {
-		val photos = api.itemsApi.getItems(
+	private suspend fun loadGridItems(gridOrder: GridPhotoOrder) = withContext(Dispatchers.IO) {
+		val items = api.itemsApi.getItems(
 			gridOrder.query.copy(
-				includeItemTypes = setOf(BaseItemKind.PHOTO),
+				includeItemTypes = photoPlayerFolderItemTypes,
 				fields = photoPlayerItemFields,
 				sortBy = setOf(ItemSortBy.SORT_NAME),
 				sortOrder = null,
 			)
 		).content.items
 
-		gridOrder.sort(photos)
+		gridOrder.sort(items)
 	}
 
 	/**
@@ -146,6 +148,8 @@ class PhotoPlayerViewModel(
 		if (item != null) {
 			_finishedClip.value = null
 			_currentItem.value = item
+			// Coming back to a paused video later plays it again
+			_pausedClip.value = null
 		}
 
 		// Get the photo after this one ready while this one is on screen
@@ -203,6 +207,15 @@ class PhotoPlayerViewModel(
 	private val _presentationActive = MutableStateFlow(false)
 	val presentationActive = _presentationActive.asStateFlow()
 
+	/** The video or song that was paused. Any other one starts playing as soon as it is shown. */
+	private val _pausedClip = MutableStateFlow<UUID?>(null)
+	val pausedClip = _pausedClip.asStateFlow()
+
+	/** Whether the slideshow runs or, while stepping through a folder by hand, a video or song plays. */
+	val playing = combine(presentationActive, currentItem, pausedClip, _finishedClip) { active, item, paused, finished ->
+		isPhotoPlayerPlaying(active, item, paused, finished)
+	}.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
 	fun createPresentationJob() = viewModelScope.launch {
 		val photoPlayerPresentationDelay = userPreferences[UserPreferences.photoPlayerPresentationDelay].milliseconds
 
@@ -221,6 +234,7 @@ class PhotoPlayerViewModel(
 	}
 
 	fun startPresentation() {
+		_pausedClip.value = null
 		if (presentationActive.value) return
 		_presentationActive.value = true
 
@@ -235,6 +249,7 @@ class PhotoPlayerViewModel(
 	}
 
 	fun stopPresentation() {
+		_pausedClip.value = currentItem.value?.takeIf { it.isClip }?.id
 		if (!presentationActive.value) return
 
 		presentationJob?.cancel()
@@ -243,7 +258,7 @@ class PhotoPlayerViewModel(
 	}
 
 	fun togglePresentation() {
-		if (presentationActive.value) stopPresentation()
+		if (playing.value) stopPresentation()
 		else startPresentation()
 	}
 
