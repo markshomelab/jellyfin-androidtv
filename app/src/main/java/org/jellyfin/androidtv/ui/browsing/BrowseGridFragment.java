@@ -46,9 +46,11 @@ import org.jellyfin.androidtv.databinding.HorizontalGridBrowseBinding;
 import org.jellyfin.androidtv.databinding.PopupEmptyBinding;
 import org.jellyfin.androidtv.preference.LibraryPreferences;
 import org.jellyfin.androidtv.preference.PreferencesRepository;
+import org.jellyfin.androidtv.ui.navigation.Destinations;
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository;
 import org.jellyfin.androidtv.ui.player.photo.FolderOpeningNotice;
 import org.jellyfin.androidtv.ui.player.photo.GridPhotoOrderKt;
+import org.jellyfin.androidtv.ui.player.photo.PhotoPlayerFolderLinkKt;
 import org.jellyfin.androidtv.ui.AlphaPickerView;
 import org.jellyfin.androidtv.ui.itemhandling.BaseRowItem;
 import org.jellyfin.androidtv.ui.itemhandling.EarlyGridItems;
@@ -766,6 +768,8 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
 
     private ImageButton mSortButton;
     private ImageButton mShuffleButton;
+    private ImageButton mParentFolderButton;
+    private ImageButton mSearchButton;
     private ImageButton mSettingsButton;
     private ImageButton mUnwatchedButton;
     private ImageButton mFavoriteButton;
@@ -829,6 +833,36 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
         });
         mShuffleButton.setContentDescription(getString(R.string.lbl_recursive_shuffle));
         binding.toolBar.addView(mShuffleButton);
+
+        // A library has no parent folder
+        if (!PhotoPlayerFolderLinkKt.isLibraryRoot(mFolder)) {
+            mParentFolderButton = new ImageButton(requireContext(), null, 0, R.style.Button_Icon);
+            mParentFolderButton.setImageResource(R.drawable.ic_folder_up);
+            mParentFolderButton.setMaxHeight(size);
+            mParentFolderButton.setAdjustViewBounds(true);
+            mParentFolderButton.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    ParentFolderKt.openParentFolder(BrowseGridFragment.this, mFolder);
+                }
+            });
+            mParentFolderButton.setContentDescription(getString(R.string.lbl_open_parent_folder));
+            binding.toolBar.addView(mParentFolderButton);
+        }
+
+        // Searches this folder and all of its subfolders
+        mSearchButton = new ImageButton(requireContext(), null, 0, R.style.Button_Icon);
+        mSearchButton.setImageResource(R.drawable.ic_search);
+        mSearchButton.setMaxHeight(size);
+        mSearchButton.setAdjustViewBounds(true);
+        mSearchButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                navigationRepository.getValue().navigate(Destinations.INSTANCE.folderSearch(mFolder));
+            }
+        });
+        mSearchButton.setContentDescription(getString(R.string.lbl_search_in_folder));
+        binding.toolBar.addView(mSearchButton);
 
         if (mRowDef.getQueryType() == QueryType.Items) {
             mUnwatchedButton = new ImageButton(requireContext(), null, 0, R.style.Button_Icon);
@@ -991,6 +1025,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
                 // Same id ItemLauncher opens the folder with
                 String childPreferencesId = JavaCompat.getFolderDisplayPreferencesId(baseItem);
                 preferencesRepository.getValue().setLibraryPreferencesParent(childPreferencesId, Objects.requireNonNull(mFolder.getDisplayPreferencesId()));
+                ParentFolders.INSTANCE.remember(baseItem.getId(), mFolder);
             }
 
             itemLauncher.getValue().launch((BaseRowItem) item, mAdapter, requireContext());

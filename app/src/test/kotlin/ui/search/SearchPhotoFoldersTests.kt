@@ -1,0 +1,88 @@
+package org.jellyfin.androidtv.ui.search
+
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.shouldBe
+import org.jellyfin.sdk.api.client.exception.ApiClientException
+import org.jellyfin.sdk.model.api.BaseItemKind
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+class SearchPhotoFoldersTests : FunSpec({
+	fun entry(name: String, type: BaseItemKind = BaseItemKind.PHOTO) =
+		FolderSearchEntry(UUID.randomUUID(), normalizeSearchText(name), type, isFolder = type != BaseItemKind.PHOTO)
+
+	fun folder(name: String) = entry(name, BaseItemKind.FOLDER)
+
+	val groups = mapOf(
+		1 to setOf(BaseItemKind.FOLDER, BaseItemKind.PHOTO_ALBUM),
+		2 to setOf(BaseItemKind.PHOTO),
+	)
+
+	test("Case, accents and punctuation do not matter") {
+		normalizeSearchText("  Été_2019 - Plage (São Paulo).JPG") shouldBe "ete 2019 plage sao paulo jpg"
+		normalizeSearchText("***") shouldBe ""
+	}
+
+	test("Everything below the folder is found, each folder is read once") {
+		val root = UUID.randomUUID()
+		val trips = folder("Trips")
+		val beach = folder("Beach 2019")
+		val photo = entry("beach.jpg")
+		val reads = ConcurrentHashMap<UUID, Int>()
+		val contents = mapOf(
+			root to listOf(trips),
+			trips.id to listOf(beach, entry("mountain.jpg")),
+			// A folder that contains the one above it must not be read forever
+			beach.id to listOf(photo, trips),
+		)
+
+		val index = FolderSearchIndex { id ->
+			reads.merge(id, 1, Int::plus)
+			contents.getValue(id)
+		}
+		index.build(root)
+
+		val matches = FolderSearchMatches("BEACH", groups, limit = 10)
+		matches.add(index.entriesFrom(0))
+		matches.ids shouldBe mapOf(1 to listOf(beach.id), 2 to listOf(photo.id))
+		reads.values.toSet() shouldBe setOf(1)
+		index.progress.value shouldBe FolderSearchIndex.Progress(folders = 3, failed = 0, finished = true)
+	}
+
+	test("A folder that can not be read is skipped and reported") {
+		val root = UUID.randomUUID()
+		val broken = folder("Broken")
+		val working = folder("Working")
+		val photo = entry("photo.jpg")
+
+		val index = FolderSearchIndex { id ->
+			when (id) {
+				root -> listOf(broken, working)
+				working.id -> listOf(photo)
+				else -> throw ApiClientException("busy")
+			}
+		}
+		index.build(root)
+
+		index.entriesFrom(0) shouldContainExactlyInAnyOrder listOf(broken, working, photo)
+		index.progress.value shouldBe FolderSearchIndex.Progress(folders = 2, failed = 1, finished = true)
+	}
+
+	test("Later matches are added after earlier ones, up to the limit") {
+		val photos = List(5) { entry("photo $it") }
+		val matches = FolderSearchMatches("photo", groups, limit = 3)
+
+		matches.add(photos.take(2))
+		matches.ids.getValue(2) shouldBe photos.take(2).map { it.id }
+		matches.add(photos.drop(2))
+		matches.ids.getValue(2) shouldBe photos.take(3).map { it.id }
+	}
+
+	test("A search without letters or digits finds nothing") {
+		val matches = FolderSearchMatches("!?", groups, limit = 3)
+		matches.add(listOf(entry("photo")))
+		matches.ids.values.flatten().shouldBeEmpty()
+	}
+})

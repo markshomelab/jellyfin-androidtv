@@ -37,6 +37,11 @@ object Destinations {
 		putString(SearchFragment.EXTRA_QUERY, query)
 	}
 
+	/** Searches only in [folder] and its subfolders. */
+	fun folderSearch(folder: BaseItemDto) = fragmentDestination<SearchFragment> {
+		putString(Extras.Folder, Json.encodeToString(folder))
+	}
+
 	// Browsing
 	// TODO only pass item id instead of complete JSON to browsing destinations
 	fun libraryBrowser(item: BaseItemDto, includeType: String? = null) =

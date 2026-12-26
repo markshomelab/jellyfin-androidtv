@@ -2,17 +2,24 @@ package org.jellyfin.androidtv.ui.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
+import org.jellyfin.androidtv.ui.player.photo.isLibraryRoot
+import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import java.util.UUID
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 class SearchViewModel(
 	private val searchRepository: SearchRepository
@@ -36,6 +43,25 @@ class SearchViewModel(
 			R.string.lbl_collections to setOf(BaseItemKind.BOX_SET),
 			R.string.lbl_people to setOf(BaseItemKind.PERSON),
 		)
+
+		/** Most results per group in a folder. */
+		private const val FOLDER_SEARCH_LIMIT = 100
+
+		/** How often results are added while the folders are still being read. */
+		private val FOLDER_SEARCH_INTERVAL = 1.seconds
+
+		/** What can be found in a folder. */
+		private val folderSearchGroups = mapOf(
+			R.string.lbl_folders to setOf(BaseItemKind.FOLDER, BaseItemKind.PHOTO_ALBUM),
+			R.string.photos to setOf(BaseItemKind.PHOTO),
+			R.string.lbl_videos to setOf(BaseItemKind.VIDEO),
+			R.string.lbl_movies to setOf(BaseItemKind.MOVIE),
+			R.string.lbl_series to setOf(BaseItemKind.SERIES),
+			R.string.lbl_episodes to setOf(BaseItemKind.EPISODE),
+			R.string.lbl_artists to setOf(BaseItemKind.MUSIC_ARTIST),
+			R.string.lbl_albums to setOf(BaseItemKind.MUSIC_ALBUM),
+			R.string.lbl_songs to setOf(BaseItemKind.AUDIO),
+		)
 	}
 
 	private var searchJob: Job? = null
@@ -56,6 +82,17 @@ class SearchViewModel(
 
 		if (trimmed.isBlank()) {
 			_searchResultsFlow.value = emptyList()
+			_folderSearchStatus.value = null
+			return true
+		}
+
+		val folder = folder
+		if (folder != null) {
+			searchJob = viewModelScope.launch {
+				delay(debounce)
+				if (folder.isLibraryRoot) searchLibrary(folder.id, trimmed)
+				else searchFolder(folder.id, trimmed)
+			}
 			return true
 		}
 
@@ -73,5 +110,87 @@ class SearchViewModel(
 		}
 
 		return true
+	}
+
+	// Search in a folder
+
+	private var folder: BaseItemDto? = null
+	private var folderIndex: FolderSearchIndex? = null
+
+	private val _folderSearchStatus = MutableStateFlow<FolderSearchStatus?>(null)
+	val folderSearchStatus = _folderSearchStatus.asStateFlow()
+
+	/**
+	 * Search only in [newFolder] and its subfolders from now on.
+	 */
+	fun setFolder(newFolder: BaseItemDto) {
+		if (folder?.id == newFolder.id) return
+		folder = newFolder
+
+		// Reading the folders takes a while when there are many, so it starts before anything is typed
+		if (!newFolder.isLibraryRoot) startIndex(newFolder.id)
+	}
+
+	private fun startIndex(folderId: UUID) = FolderSearchIndex(searchRepository::listFolder).also { index ->
+		folderIndex = index
+		viewModelScope.launch { index.build(folderId) }
+	}
+
+	/**
+	 * The server answers searches in a whole library quickly.
+	 */
+	private suspend fun searchLibrary(folderId: UUID, query: String) = coroutineScope {
+		_folderSearchStatus.value = FolderSearchStatus.Searching(0)
+
+		val results = folderSearchGroups.map { (stringRes, itemKinds) ->
+			async { stringRes to searchRepository.search(query, itemKinds, folderId, FOLDER_SEARCH_LIMIT) }
+		}.awaitAll()
+
+		val found = results.map { (stringRes, result) -> SearchResultGroup(stringRes, result.getOrNull().orEmpty()) }
+		_searchResultsFlow.value = found
+		_folderSearchStatus.value = finishedStatus(found, incomplete = results.any { (_, result) -> result.isFailure })
+	}
+
+	/**
+	 * The server can take minutes to search below a folder that is not a library. The app reads the names in all of its
+	 * folders once instead and searches those itself. Results are added while the folders are still being read.
+	 */
+	private suspend fun searchFolder(folderId: UUID, query: String) {
+		// Read again what could not be read for an earlier search
+		val index = folderIndex?.takeUnless { it.progress.value.let { progress -> progress.finished && progress.failed > 0 } }
+			?: startIndex(folderId)
+		val matches = FolderSearchMatches(query, folderSearchGroups, FOLDER_SEARCH_LIMIT)
+		val details = mutableMapOf<UUID, BaseItemDto>()
+		var position = 0
+		var first = true
+
+		while (true) {
+			// Read before the entries, so nothing is missed when it finishes in between
+			val progress = index.progress.value
+			val entries = index.entriesFrom(position)
+			position += entries.size
+			withContext(Dispatchers.Default) { matches.add(entries) }
+
+			val missing = matches.ids.values.flatten().filterNot { it in details }
+			val loaded = if (missing.isEmpty()) Result.success(emptyList()) else searchRepository.getItems(missing)
+			loaded.getOrNull()?.associateByTo(details) { it.id }
+
+			val found = matches.ids.map { (stringRes, ids) -> SearchResultGroup(stringRes, ids.mapNotNull { details[it] }) }
+			if (first || loaded.getOrNull()?.isNotEmpty() == true) _searchResultsFlow.value = found
+			first = false
+
+			if (progress.finished) {
+				_folderSearchStatus.value = finishedStatus(found, incomplete = progress.failed > 0 || loaded.isFailure)
+				return
+			}
+			_folderSearchStatus.value = FolderSearchStatus.Searching(progress.folders)
+			delay(FOLDER_SEARCH_INTERVAL)
+		}
+	}
+
+	private fun finishedStatus(found: List<SearchResultGroup>, incomplete: Boolean) = when {
+		incomplete -> FolderSearchStatus.Incomplete
+		found.all { it.items.isEmpty() } -> FolderSearchStatus.NothingFound
+		else -> null
 	}
 }

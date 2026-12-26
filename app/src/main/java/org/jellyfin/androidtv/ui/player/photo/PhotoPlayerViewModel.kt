@@ -46,10 +46,10 @@ class PhotoPlayerViewModel(
 	private val _currentItem = MutableStateFlow<BaseItemDto?>(null)
 	val currentItem = _currentItem.asStateFlow()
 
-	/** The item that is most likely shown next, so its picture can be loaded early. */
-	private val _nextItem = MutableStateFlow<BaseItemDto?>(null)
-	val nextItem = _nextItem.asStateFlow()
-	private var nextItemJob: Job? = null
+	/** The items that are most likely shown next, nearest first, so their pictures can be loaded early. */
+	private val _nextItems = MutableStateFlow<List<BaseItemDto>>(emptyList())
+	val nextItems = _nextItems.asStateFlow()
+	private var nextItemsJob: Job? = null
 
 	private val _settingsVisible = MutableStateFlow(false)
 	val settingsVisible = _settingsVisible.asStateFlow()
@@ -157,26 +157,30 @@ class PhotoPlayerViewModel(
 	}
 
 	/**
-	 * Load the item [step] away from the current one, so the screen can load its picture.
+	 * Load the items that follow the current one when moving by [step], so the screen can load their pictures.
 	 */
 	private fun prepareNext(step: Int) {
-		nextItemJob?.cancel()
-		_nextItem.value = null
+		nextItemsJob?.cancel()
 
-		val size = album.size
-		if (size < 2) return
-		val index = Math.floorMod(albumIndex + step, size)
+		// The screen loads the current picture itself
+		val currentId = _currentItem.value?.id
+		_nextItems.value = _nextItems.value.filter { it.id != currentId }
 
-		nextItemJob = viewModelScope.launch {
-			_nextItem.value = try {
-				album.get(index)
+		val indexes = upcomingIndexes(albumIndex, step, album.size, PHOTO_PRELOAD_COUNT)
+		nextItemsJob = viewModelScope.launch {
+			val items = mutableListOf<BaseItemDto>()
+			try {
+				for (index in indexes) {
+					items += album.get(index) ?: continue
+					_nextItems.value = items.toList()
+				}
 			} catch (err: CancellationException) {
 				throw err
 			} catch (err: Exception) {
-				// Not a problem yet, it is requested again when it should be shown
-				Timber.w(err, "Unable to load the next item early")
-				null
+				// Not a problem yet, they are requested again when they should be shown
+				Timber.w(err, "Unable to load the next items early")
 			}
+			_nextItems.value = items.toList()
 		}
 	}
 

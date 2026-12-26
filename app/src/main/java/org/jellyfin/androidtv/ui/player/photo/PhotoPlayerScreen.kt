@@ -23,7 +23,7 @@ import org.koin.compose.koinInject
 fun PhotoPlayerScreen() {
 	val viewModel = koinViewModel<PhotoPlayerViewModel>()
 	val item by viewModel.currentItem.collectAsState()
-	val nextItem by viewModel.nextItem.collectAsState()
+	val nextItems by viewModel.nextItems.collectAsState()
 	val playing by viewModel.playing.collectAsState()
 	val pausedClip by viewModel.pausedClip.collectAsState()
 	val settingsVisible by viewModel.settingsVisible.collectAsState()
@@ -38,7 +38,7 @@ fun PhotoPlayerScreen() {
 	)
 
 	PhotoPlayerPreload(
-		item = nextItem,
+		items = nextItems,
 	)
 
 	Box(

@@ -21,6 +21,9 @@ import org.jellyfin.sdk.api.client.extensions.userLibraryApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 
+/** Whether this is a whole library instead of a folder in one. */
+val BaseItemDto.isLibraryRoot get() = type == BaseItemKind.COLLECTION_FOLDER || type == BaseItemKind.USER_VIEW
+
 /** The folder that holds a slideshow item: its [name] and the screen that opens it. */
 data class ContainingFolder(
 	val name: String?,
@@ -42,16 +45,20 @@ suspend fun getContainingFolder(
 		else api.libraryApi.getAncestors(itemId = item.id).content.firstOrNull() ?: error("The server did not return a folder")
 	}
 
-	// Library roots open like from the home screen, subfolders like from a library grid (ItemLauncher)
-	if (folder.type == BaseItemKind.COLLECTION_FOLDER || folder.type == BaseItemKind.USER_VIEW) {
-		return ContainingFolder(folder.name, ItemLauncherHelper.getUserViewDestination(folder))
-	}
+	return ContainingFolder(folder.name, getFolderDestination(folder))
+}
+
+/**
+ * The screen for [folder]. Library roots open like from the home screen, subfolders like from a library grid (ItemLauncher).
+ */
+suspend fun getFolderDestination(folder: BaseItemDto): Destination.Fragment {
+	if (folder.isLibraryRoot) return ItemLauncherHelper.getUserViewDestination(folder)
 
 	val folderPreferencesId = folder.getFolderDisplayPreferencesId()
 	val openedFolder =
 		if (folderPreferencesId == folder.displayPreferencesId) folder
 		else folder.copyWithDisplayPreferencesId(folderPreferencesId)
-	return ContainingFolder(folder.name, Destinations.libraryBrowser(openedFolder, null))
+	return Destinations.libraryBrowser(openedFolder, null)
 }
 
 /**

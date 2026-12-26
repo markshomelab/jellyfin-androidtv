@@ -170,3 +170,10 @@ val BaseItemDto.isClip get() = mediaType == MediaType.VIDEO || mediaType == Medi
  */
 fun isPhotoPlayerPlaying(presentationActive: Boolean, item: BaseItemDto?, pausedClip: UUID?, finishedClip: UUID?) =
 	presentationActive || (item != null && item.isClip && item.id != pausedClip && item.id != finishedClip)
+
+/**
+ * The positions of up to [count] items that follow [index] in an album of [size] items when moving by [step], nearest
+ * first. Continues at the other end of the album and never includes [index] itself.
+ */
+fun upcomingIndexes(index: Int, step: Int, size: Int, count: Int): List<Int> =
+	(1..minOf(count, size - 1)).map { Math.floorMod(index + it * step, size) }

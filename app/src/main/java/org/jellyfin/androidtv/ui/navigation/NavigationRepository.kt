@@ -40,6 +40,11 @@ interface NavigationRepository {
 	val canGoBack: Boolean
 
 	/**
+	 * The fragment that [goBack] returns to, or null when that is the initial destination.
+	 */
+	val previousDestination: Destination.Fragment?
+
+	/**
 	 * Go back to the previous fragment. The back stack does not consider other destination types.
 	 *
 	 * @see [canGoBack]
@@ -80,6 +85,8 @@ class NavigationRepositoryImpl(
 	}
 
 	override val canGoBack: Boolean get() = fragmentHistory.isNotEmpty()
+
+	override val previousDestination get() = fragmentHistory.getOrNull(fragmentHistory.lastIndex - 1)
 
 	override fun goBack(): Boolean {
 		if (fragmentHistory.empty()) return false
