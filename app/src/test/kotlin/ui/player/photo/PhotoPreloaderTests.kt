@@ -106,9 +106,13 @@ class PhotoPreloaderTests : FunSpec({
 
 	test("Photos in memory use at most half of the image cache") {
 		val mb = 1024L * 1024
-		photosToKeepInMemory(memoryCacheSize = 77 * mb, width = 1920, height = 1080) shouldBe 3
-		photosToKeepInMemory(memoryCacheSize = 77 * mb, width = 3840, height = 2160) shouldBe 1
-		photosToKeepInMemory(memoryCacheSize = 29 * mb, width = 1920, height = 1080) shouldBe 1
-		photosToKeepInMemory(memoryCacheSize = 0, width = 1920, height = 1080) shouldBe 0
+		photosToKeepInMemory(memoryCacheSize = 77 * mb, width = 1920, height = 1080, lowRam = false) shouldBe 3
+		photosToKeepInMemory(memoryCacheSize = 77 * mb, width = 3840, height = 2160, lowRam = false) shouldBe 1
+		photosToKeepInMemory(memoryCacheSize = 29 * mb, width = 1920, height = 1080, lowRam = false) shouldBe 1
+		photosToKeepInMemory(memoryCacheSize = 0, width = 1920, height = 1080, lowRam = false) shouldBe 0
+	}
+
+	test("Devices with little memory keep one photo ready") {
+		photosToKeepInMemory(memoryCacheSize = 77L * 1024 * 1024, width = 1280, height = 720, lowRam = true) shouldBe 1
 	}
 })

@@ -9,6 +9,7 @@ import org.jellyfin.sdk.api.client.exception.ApiClientException
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.ItemFilter
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.MediaType
@@ -37,8 +38,8 @@ interface SearchRepository {
 	 */
 	suspend fun listFolder(folderId: UUID, separately: Boolean): List<FolderSearchEntry>
 
-	/** The details of the items with [ids], in the same order. Items that no longer exist are left out. */
-	suspend fun getItems(ids: List<UUID>): Result<List<BaseItemDto>>
+	/** The details of the items with [ids] and [itemTypes], in the same order. Items that no longer exist are left out. */
+	suspend fun getItems(ids: List<UUID>, itemTypes: Collection<BaseItemKind>): Result<List<BaseItemDto>>
 }
 
 class SearchRepositoryImpl(
@@ -97,7 +98,7 @@ class SearchRepositoryImpl(
 				includeItemTypes = itemTypes,
 				limit = limit,
 				imageTypeLimit = 1,
-				fields = ItemRepository.itemFields,
+				fields = folderSearchFields(itemTypes),
 				recursive = true,
 				enableTotalRecordCount = false,
 			).content
@@ -146,12 +147,12 @@ class SearchRepositoryImpl(
 		return entries
 	}
 
-	override suspend fun getItems(ids: List<UUID>): Result<List<BaseItemDto>> = try {
+	override suspend fun getItems(ids: List<UUID>, itemTypes: Collection<BaseItemKind>): Result<List<BaseItemDto>> = try {
 		val items = withContext(Dispatchers.IO) {
 			ids.chunked(DETAILS_BATCH_SIZE).flatMap { batch ->
 				patientApi.get().itemsApi.getItems(
 					ids = batch,
-					fields = ItemRepository.itemFields,
+					fields = folderSearchFields(itemTypes),
 					imageTypeLimit = 1,
 					enableTotalRecordCount = false,
 				).content.items
@@ -162,4 +163,22 @@ class SearchRepositoryImpl(
 		Timber.e(e, "Failed to load found items")
 		Result.failure(e)
 	}
+}
+
+/**
+ * What the results of a folder search show or need to open. There can be hundreds of them, so everything that the server
+ * has to count or read for every single item is left out. Screens for one item request its other details themselves.
+ */
+fun folderSearchFields(itemTypes: Collection<BaseItemKind>) = buildSet {
+	add(ItemFields.CAN_DELETE)
+	add(ItemFields.DISPLAY_PREFERENCES_ID)
+	add(ItemFields.PRIMARY_IMAGE_ASPECT_RATIO)
+
+	// Songs play directly from the results
+	if (BaseItemKind.AUDIO in itemTypes) {
+		add(ItemFields.MEDIA_SOURCES)
+		add(ItemFields.MEDIA_STREAMS)
+	}
+	// Shows the number of tracks
+	if (BaseItemKind.MUSIC_ALBUM in itemTypes) add(ItemFields.CHILD_COUNT)
 }

@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.jellyfin.androidtv.util.isLowRamDevice
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.MediaType
@@ -40,6 +41,9 @@ const val PHOTO_PRELOAD_COUNT = 8
  */
 private const val PHOTO_PRELOAD_MEMORY_COUNT = 3
 
+/** The same for devices with little memory. */
+private const val PHOTO_PRELOAD_MEMORY_COUNT_LOW_RAM = 1
+
 private const val BYTES_PER_PIXEL = 4
 
 /** A picture to load early, either ready to show ([inMemory]) or only downloaded to the device. */
@@ -49,10 +53,11 @@ data class PhotoPreload(val url: String, val inMemory: Boolean)
  * How many photos of [width] by [height] pixels can be kept in memory early. Never more than fit in half of the image
  * cache, which is [memoryCacheSize] bytes and also holds the photo on screen and the pictures of the grid.
  */
-fun photosToKeepInMemory(memoryCacheSize: Long, width: Int, height: Int): Int {
+fun photosToKeepInMemory(memoryCacheSize: Long, width: Int, height: Int, lowRam: Boolean): Int {
+	val limit = if (lowRam) PHOTO_PRELOAD_MEMORY_COUNT_LOW_RAM else PHOTO_PRELOAD_MEMORY_COUNT
 	val photoSize = width.toLong() * height * BYTES_PER_PIXEL
 	if (photoSize <= 0) return 0
-	return (memoryCacheSize / 2 / photoSize).coerceAtMost(PHOTO_PRELOAD_MEMORY_COUNT.toLong()).toInt()
+	return (memoryCacheSize / 2 / photoSize).coerceAtMost(limit.toLong()).toInt()
 }
 
 /**
@@ -130,7 +135,12 @@ fun PhotoPlayerPreload(items: List<BaseItemDto>) {
 	}
 	val preloads = remember(items, resources) {
 		val display = resources.displayMetrics
-		val inMemory = photosToKeepInMemory(imageLoader.memoryCache?.maxSize ?: 0, display.widthPixels, display.heightPixels)
+		val inMemory = photosToKeepInMemory(
+			memoryCacheSize = imageLoader.memoryCache?.maxSize ?: 0,
+			width = display.widthPixels,
+			height = display.heightPixels,
+			lowRam = context.isLowRamDevice,
+		)
 
 		items
 			// Videos do not show a picture

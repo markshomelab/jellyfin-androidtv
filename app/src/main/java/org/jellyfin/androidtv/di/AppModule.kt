@@ -65,6 +65,7 @@ import org.jellyfin.androidtv.util.coil.createCoilConnectivityChecker
 import org.jellyfin.androidtv.util.sdk.SdkPlaybackHelper
 import org.jellyfin.sdk.android.androidDevice
 import org.jellyfin.androidtv.util.apiclient.PatientApi
+import org.jellyfin.androidtv.util.isLowRamDevice
 import org.jellyfin.sdk.api.client.HttpClientOptions
 import org.jellyfin.sdk.api.okhttp.OkHttpFactory
 import org.jellyfin.sdk.createJellyfin
@@ -169,7 +170,15 @@ val appModule = module {
 	viewModel { NextUpViewModel(get(), get(), get()) }
 	viewModel { StillWatchingViewModel(get(), get(), get(), get()) }
 	viewModel { PhotoPlayerViewModel(get(), get(), get()) }
-	viewModel { SearchViewModel(get()) }
+	viewModel {
+		SearchViewModel(
+			searchRepository = get(),
+			folderSearchLimit = when {
+				androidContext().isLowRamDevice -> SearchViewModel.FOLDER_SEARCH_LIMIT_LOW_RAM
+				else -> SearchViewModel.FOLDER_SEARCH_LIMIT
+			},
+		)
+	}
 	viewModel { DreamViewModel(get(), get(), get(), get(), get()) }
 	viewModel { SettingsViewModel() }
 	viewModel { SettingsLibrariesScreenViewModel(get()) }

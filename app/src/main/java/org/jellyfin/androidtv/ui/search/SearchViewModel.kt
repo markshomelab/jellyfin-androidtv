@@ -40,7 +40,8 @@ private val folderSearchGroups = mapOf(
 )
 
 class SearchViewModel(
-	private val searchRepository: SearchRepository
+	private val searchRepository: SearchRepository,
+	private val folderSearchLimit: Int = FOLDER_SEARCH_LIMIT,
 ) : ViewModel() {
 	companion object {
 		private val debounceDuration = 600.milliseconds
@@ -63,7 +64,10 @@ class SearchViewModel(
 		)
 
 		/** Most results per group in a folder. */
-		private const val FOLDER_SEARCH_LIMIT = 500
+		const val FOLDER_SEARCH_LIMIT = 500
+
+		/** The same for devices with little memory. */
+		const val FOLDER_SEARCH_LIMIT_LOW_RAM = 200
 
 		/** Results loaded at once, so the first ones do not wait for all others. */
 		private const val FOLDER_SEARCH_PAGE_SIZE = 100
@@ -162,13 +166,13 @@ class SearchViewModel(
 		val errors = librarySearchGroups(library.collectionType).map { (stringRes, itemKinds) ->
 			async {
 				val result = permits.withPermit {
-					tryTwice { searchRepository.searchLibrary(library.id, query, itemKinds, FOLDER_SEARCH_LIMIT + 1) }
+					tryTwice { searchRepository.searchLibrary(library.id, query, itemKinds, folderSearchLimit + 1) }
 				}
 				// One more than shown was requested, to know whether there are more
 				val items = result.getOrNull().orEmpty()
-				if (items.size > FOLDER_SEARCH_LIMIT) cutOff = true
+				if (items.size > folderSearchLimit) cutOff = true
 				if (items.isNotEmpty()) {
-					results[stringRes] = items.take(FOLDER_SEARCH_LIMIT)
+					results[stringRes] = items.take(folderSearchLimit)
 					_searchResultsFlow.value = found()
 				}
 				result.exceptionOrNull()
@@ -196,7 +200,7 @@ class SearchViewModel(
 		// Try again what could not be read for an earlier search
 		if (index.reopen()) viewModelScope.launch { index.retryFailed() }
 
-		val matches = FolderSearchMatches(query, folderSearchGroups, FOLDER_SEARCH_LIMIT)
+		val matches = FolderSearchMatches(query, folderSearchGroups, folderSearchLimit)
 		val details = mutableMapOf<UUID, BaseItemDto>()
 		// Also holds items that no longer exist, they have no details
 		val requested = mutableSetOf<UUID>()
@@ -210,9 +214,11 @@ class SearchViewModel(
 			position += entries.size
 			withContext(Dispatchers.Default) { matches.add(entries) }
 
-			val missing = matches.ids.values.flatten().filterNot { it in requested }
-			val page = missing.take(FOLDER_SEARCH_PAGE_SIZE)
-			val loaded = if (page.isEmpty()) Result.success(emptyList()) else tryTwice { searchRepository.getItems(page) }
+			// One kind at a time, because each kind needs different details
+			val missing = matches.ids.mapValues { (_, ids) -> ids.filterNot { it in requested } }.filterValues { it.isNotEmpty() }
+			val group = missing.keys.firstOrNull()
+			val page = missing[group].orEmpty().take(FOLDER_SEARCH_PAGE_SIZE)
+			val loaded = if (page.isEmpty()) Result.success(emptyList()) else tryTwice { searchRepository.getItems(page, folderSearchGroups[group].orEmpty()) }
 			loaded.onSuccess { items ->
 				requested += page
 				items.associateByTo(details) { it.id }
@@ -223,7 +229,7 @@ class SearchViewModel(
 			first = false
 
 			// Load the rest first
-			if (loaded.isSuccess && missing.size > page.size) continue
+			if (loaded.isSuccess && missing.values.sumOf { it.size } > page.size) continue
 
 			if (progress.finished) {
 				_folderSearchStatus.value = finishedStatus(
@@ -248,7 +254,7 @@ class SearchViewModel(
 		folderName: String? = null,
 	) = when {
 		error != null -> FolderSearchStatus.Incomplete(failed, describe(error), folderName)
-		cutOff -> FolderSearchStatus.CutOff(FOLDER_SEARCH_LIMIT)
+		cutOff -> FolderSearchStatus.CutOff(folderSearchLimit)
 		found.all { it.items.isEmpty() } -> FolderSearchStatus.NothingFound
 		else -> null
 	}

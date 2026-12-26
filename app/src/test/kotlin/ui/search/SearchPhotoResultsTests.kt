@@ -40,14 +40,14 @@ class SearchPhotoResultsTests {
 		override suspend fun listFolder(folderId: UUID, separately: Boolean) =
 			photos.map { FolderSearchEntry(it.id, normalizeSearchText(it.name.orEmpty()), it.type) }
 
-		override suspend fun getItems(ids: List<UUID>): Result<List<BaseItemDto>> {
+		override suspend fun getItems(ids: List<UUID>, itemTypes: Collection<BaseItemKind>): Result<List<BaseItemDto>> {
 			val byId = photos.associateBy { it.id }
 			return Result.success(ids.filterNot { it in gone }.map { byId.getValue(it) })
 		}
 	}
 
-	private fun search(server: Server, folder: BaseItemDto): SearchViewModel {
-		val viewModel = SearchViewModel(server)
+	private fun search(server: Server, folder: BaseItemDto, limit: Int = SearchViewModel.FOLDER_SEARCH_LIMIT): SearchViewModel {
+		val viewModel = SearchViewModel(server, limit)
 		viewModel.setFolder(folder)
 		viewModel.searchImmediately("photo")
 		for (attempt in 0 until 500) {
@@ -75,6 +75,14 @@ class SearchPhotoResultsTests {
 		val viewModel = search(server, folder)
 		viewModel.photos shouldBe server.photos.take(500)
 		viewModel.folderSearchStatus.value shouldBe FolderSearchStatus.CutOff(500)
+	}
+
+	@Test
+	fun `Devices with little memory show fewer results`() = listOf(library, album).forEach { folder ->
+		val server = Server(450)
+		val viewModel = search(server, folder, SearchViewModel.FOLDER_SEARCH_LIMIT_LOW_RAM)
+		viewModel.photos shouldBe server.photos.take(200)
+		viewModel.folderSearchStatus.value shouldBe FolderSearchStatus.CutOff(200)
 	}
 
 	@Test
