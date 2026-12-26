@@ -101,6 +101,9 @@ public class ItemRowAdapter extends MutableObjectAdapter<Object> {
     private List<UUID> randomOrderIds = null;
     private GetItemsRequest randomOrderQuery = null;
 
+    // First items that were requested before this adapter was created, used at most once
+    private EarlyGridItems earlyItems = null;
+
     private final Object currentlyRetrievingSemaphore = new Object();
     private boolean currentlyRetrieving = false;
 
@@ -368,6 +371,16 @@ public class ItemRowAdapter extends MutableObjectAdapter<Object> {
 
     public void setStableRandomOrder(boolean value) {
         stableRandomOrder = value;
+    }
+
+    public void setEarlyItems(EarlyGridItems value) {
+        earlyItems = value;
+    }
+
+    public EarlyGridItems takeEarlyItems() {
+        EarlyGridItems value = earlyItems;
+        earlyItems = null;
+        return value;
     }
 
     public List<UUID> getRandomOrderIds() {

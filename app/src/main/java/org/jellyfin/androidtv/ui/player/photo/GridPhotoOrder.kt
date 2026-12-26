@@ -18,10 +18,10 @@ class GridPhotoOrder(
 	val query: GetItemsRequest,
 	val ids: List<UUID>,
 ) {
-	/** Puts [photos] in the order of the grid, leaving out photos that are not in the grid. */
-	fun sort(photos: List<BaseItemDto>): List<BaseItemDto> {
-		val photosById = photos.associateBy { it.id }
-		return ids.mapNotNull { photosById[it] }
+	/** Puts [items] in the order of the grid, leaving out items that are not in the grid. */
+	fun sort(items: List<BaseItemDto>): List<BaseItemDto> {
+		val itemsById = items.associateBy { it.id }
+		return ids.mapNotNull { itemsById[it] }
 	}
 }
 
@@ -33,7 +33,7 @@ object PendingGridPhotoOrder {
 }
 
 /**
- * The photo player for a photo in this grid, stepping through the photos in the same order as the grid.
+ * The photo player for a photo in this grid, stepping through the photos and videos in the same order as the grid.
  */
 fun ItemRowAdapter.photoPlayerDestination(itemId: UUID, autoPlay: Boolean): Destination.Fragment {
 	val query = randomOrderQuery

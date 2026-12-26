@@ -31,6 +31,9 @@ class PreferencesRepository(
 		store.parent = libraryPreferences[parentId]
 	}
 
+	/** Whether the preferences are loaded already, so [getLibraryPreferences] returns without waiting for the server. */
+	fun hasLibraryPreferences(preferencesId: String) = libraryPreferences[preferencesId]?.shouldUpdate == false
+
 	// FIXME: Remove the blocking API when the remaining callers support suspension.
 	fun getLibraryPreferences(preferencesId: String): LibraryPreferences = runBlocking {
 		loadLibraryPreferences(preferencesId)

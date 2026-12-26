@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,11 +30,15 @@ import androidx.fragment.compose.AndroidFragment
 import androidx.fragment.compose.content
 import androidx.leanback.app.RowsSupportFragment
 import androidx.lifecycle.Lifecycle
+import kotlinx.serialization.json.Json
+import org.jellyfin.androidtv.constant.Extras
+import org.jellyfin.androidtv.ui.search.composable.FolderSearchHeader
 import org.jellyfin.androidtv.ui.search.composable.SearchTextInput
 import org.jellyfin.androidtv.ui.search.composable.SearchVoiceInput
 import org.jellyfin.androidtv.ui.shared.toolbar.MainToolbar
 import org.jellyfin.androidtv.ui.shared.toolbar.MainToolbarActiveButton
 import org.jellyfin.androidtv.util.speech.rememberSpeechRecognizerAvailability
+import org.jellyfin.sdk.model.api.BaseItemDto
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
@@ -50,12 +55,20 @@ class SearchFragment : Fragment() {
 	) = content {
 		val viewModel = koinViewModel<SearchViewModel>()
 		val searchFragmentDelegate = koinInject<SearchFragmentDelegate> { parametersOf(requireContext()) }
+		// When set only this folder and its subfolders are searched
+		val folder = remember { arguments?.getString(Extras.Folder)?.let { Json.decodeFromString<BaseItemDto>(it) } }
+		val folderSearchStatus by viewModel.folderSearchStatus.collectAsState()
 		var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
 		val textInputFocusRequester = remember { FocusRequester() }
 		val resultFocusRequester = remember { FocusRequester() }
 		val speechRecognizerAvailability = rememberSpeechRecognizerAvailability()
 
 		LaunchedEffect(Unit) {
+			if (folder != null) {
+				searchFragmentDelegate.folder = folder
+				viewModel.setFolder(folder)
+			}
+
 			val extraQuery = arguments?.getString(EXTRA_QUERY)
 			if (!extraQuery.isNullOrBlank()) {
 				query = query.copy(text = extraQuery)
@@ -71,7 +84,10 @@ class SearchFragment : Fragment() {
 		}
 
 		Column {
-			MainToolbar(MainToolbarActiveButton.Search)
+			// The search button in the toolbar still opens the search of the whole server
+			MainToolbar(if (folder == null) MainToolbarActiveButton.Search else MainToolbarActiveButton.None)
+
+			if (folder != null) FolderSearchHeader(folder.name.orEmpty(), folderSearchStatus)
 
 			Row(
 				horizontalArrangement = Arrangement.spacedBy(12.dp),

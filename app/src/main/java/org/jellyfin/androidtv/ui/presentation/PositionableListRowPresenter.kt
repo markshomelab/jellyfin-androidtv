@@ -3,7 +3,7 @@ package org.jellyfin.androidtv.ui.presentation
 import androidx.leanback.widget.RowPresenter
 import timber.log.Timber
 
-class PositionableListRowPresenter : CustomListRowPresenter {
+open class PositionableListRowPresenter : CustomListRowPresenter {
 	private var viewHolder: ViewHolder? = null
 
 	constructor() : super()

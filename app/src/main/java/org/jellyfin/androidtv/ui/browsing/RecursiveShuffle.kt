@@ -30,9 +30,9 @@ import org.jellyfin.androidtv.ui.navigation.Destinations
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.androidtv.ui.playback.PlaybackLauncher
 import org.jellyfin.androidtv.ui.player.photo.PendingPhotoShuffle
-import org.jellyfin.sdk.Jellyfin
+import org.jellyfin.androidtv.util.apiclient.PatientApi
 import org.jellyfin.sdk.api.client.ApiClient
-import org.jellyfin.sdk.api.client.HttpClientOptions
+import org.jellyfin.sdk.api.client.exception.ApiClientException
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -45,34 +45,6 @@ import timber.log.Timber
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
-
-/**
- * Searching a large folder tree for videos can take the server longer than the app's usual
- * 30 second limit, so shuffle queries get their own, more patient, API client.
- */
-private val SHUFFLE_TIMEOUT = 3.minutes
-
-private var shuffleApiCache: Pair<List<String?>, ApiClient>? = null
-
-private fun Fragment.getShuffleApi(): ApiClient {
-	val api = get<ApiClient>()
-	val key = listOf(api.baseUrl, api.accessToken)
-	shuffleApiCache?.let { (cachedKey, cachedApi) -> if (cachedKey == key) return cachedApi }
-
-	val shuffleApi = get<Jellyfin>().createApi(
-		baseUrl = api.baseUrl,
-		accessToken = api.accessToken,
-		clientInfo = api.clientInfo,
-		deviceInfo = api.deviceInfo,
-		httpClientOptions = get<HttpClientOptions>().copy(
-			requestTimeout = SHUFFLE_TIMEOUT,
-			socketTimeout = SHUFFLE_TIMEOUT,
-		),
-	)
-	shuffleApiCache = key to shuffleApi
-	return shuffleApi
-}
 
 /**
  * Play everything in [folder] and all of its subfolders, photos, videos and songs mixed together,
@@ -90,19 +62,25 @@ fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
 	val navigationRepository by inject<NavigationRepository>()
 	val playbackLauncher by inject<PlaybackLauncher>()
 	val context = requireContext()
-	val api = getShuffleApi()
+	val api = get<PatientApi>().get()
 	// Captured now, while the screen exists: after a long search it may be gone
 	val owner = viewLifecycleOwner
 	val status = ShuffleStatus(requireView())
 
 	owner.lifecycleScope.launch {
 		val found = AtomicInteger(0)
+		val searched = AtomicInteger(0)
 		status.show(context.getString(R.string.msg_recursive_shuffle_loading))
 		val progress = launch {
 			while (true) {
 				delay(SHUFFLE_PROGRESS_INTERVAL)
 				val count = found.get()
-				if (count > 0) status.show(context.getString(R.string.msg_recursive_shuffle_progress, count))
+				val folders = searched.get()
+				when {
+					// Folders are counted too, the first ones often hold only other folders
+					folders > 0 -> status.show(context.getString(R.string.msg_recursive_shuffle_progress_folders, count, folders))
+					count > 0 -> status.show(context.getString(R.string.msg_recursive_shuffle_progress, count))
+				}
 			}
 		}
 
@@ -111,9 +89,9 @@ fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
 			if (isLibrary) {
 				// Only counted here; the player asks for one item at a time
 				val (photos, videos, songs) = coroutineScope {
-					val photos = async { count(api, folderId, itemType = BaseItemKind.PHOTO) }
-					val videos = async { count(api, folderId, mediaType = MediaType.VIDEO) }
-					val songs = async { count(api, folderId, itemType = BaseItemKind.AUDIO) }
+					val photos = async { count(api, folderId, itemType = BaseItemKind.PHOTO).also(found::addAndGet) }
+					val videos = async { count(api, folderId, mediaType = MediaType.VIDEO).also(found::addAndGet) }
+					val songs = async { count(api, folderId, itemType = BaseItemKind.AUDIO).also(found::addAndGet) }
 					Triple(photos.await(), videos.await(), songs.await())
 				}
 				Timber.i("Recursive shuffle of library $folderId found $photos photos, $videos videos, $songs songs")
@@ -129,7 +107,7 @@ fun Fragment.startRecursiveShuffle(folder: BaseItemDto) {
 			} else {
 				// Collecting and shuffling a long list is kept off the thread that draws the screen
 				val (ids, onlyVideos) = withContext(Dispatchers.Default) {
-					walkFolders(api, folderId, found).let { (ids, onlyVideos) -> ids.shuffled() to onlyVideos }
+					walkFolders(folderId, found, searched) { id -> listFolder(api, id) }.let { (ids, onlyVideos) -> ids.shuffled() to onlyVideos }
 				}
 				Timber.i("Recursive shuffle of folder $folderId found ${ids.size} items, only videos: $onlyVideos")
 				when {
@@ -204,6 +182,7 @@ private class ShuffleStatus(private val parent: View) {
 	private val text = TextView(parent.context).apply {
 		setTextColor(Color.WHITE)
 		textSize = 18f
+		maxLines = 1
 		val padding = (16 * resources.displayMetrics.density).toInt()
 		setPadding(padding, padding / 2, padding, padding / 2)
 		background = GradientDrawable().apply {
@@ -219,8 +198,13 @@ private class ShuffleStatus(private val parent: View) {
 
 	fun show(message: String) {
 		text.text = message
-		// A showing popup resizes itself to the new text
-		if (!popup.isShowing && parent.isAttachedToWindow) {
+		// Make room for the new text, a longer message must not lose its end
+		text.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+		if (popup.isShowing) {
+			popup.update(text.measuredWidth, text.measuredHeight)
+		} else if (parent.isAttachedToWindow) {
+			popup.width = text.measuredWidth
+			popup.height = text.measuredHeight
 			val offset = (48 * parent.resources.displayMetrics.density).toInt()
 			popup.showAtLocation(parent, Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, offset)
 		}
@@ -230,11 +214,6 @@ private class ShuffleStatus(private val parent: View) {
 		if (popup.isShowing) popup.dismiss()
 	}
 }
-
-/**
- * Most subfolders opened when walking a folder tree, to bound the number of requests.
- */
-private const val SHUFFLE_MAX_FOLDERS = 5000
 
 /**
  * Folders listed at the same time when walking a folder tree.
@@ -248,35 +227,47 @@ private const val SHUFFLE_PAGE_SIZE = 2000
 
 /**
  * IDs of every photo, video and song in [folderId] and all of its subfolders, found by listing one
- * folder at a time. [found] counts them as they come in, for the progress message. Also says
+ * folder at a time. [found] counts them as they come in and [searched]
+ * counts the folders, for the progress message. Also says
  * whether every one of them is a video.
  *
  * Recursive searches below a subfolder take the server minutes on large servers, even for a
  * folder of under 100 items. Listing a single folder's direct contents is answered from the
  * server's memory and is fast. Only IDs are kept (16 bytes each), never full item details.
+ *
+ * Every folder is opened, however many there are, and each only once. [list] reads one folder. A long search makes
+ * thousands of requests, so a failed one is tried once more before the search is given up.
  */
-private suspend fun walkFolders(
-	api: ApiClient,
+internal suspend fun walkFolders(
 	folderId: UUID,
 	found: AtomicInteger,
+	searched: AtomicInteger,
+	list: suspend (UUID) -> Pair<List<UUID>, List<Pair<UUID, MediaType?>>>,
 ): Pair<List<UUID>, Boolean> = coroutineScope {
 	val permits = Semaphore(SHUFFLE_PARALLEL_FOLDERS)
 	val ids = mutableListOf<UUID>()
 	var onlyVideos = true
 	var pending = listOf(folderId)
-	var opened = 0
+	val known = hashSetOf(folderId)
 
-	while (pending.isNotEmpty() && opened < SHUFFLE_MAX_FOLDERS) {
-		val level = pending.take(SHUFFLE_MAX_FOLDERS - opened)
-		opened += level.size
-
-		val results = level.map { id ->
+	while (pending.isNotEmpty()) {
+		val results = pending.map { id ->
 			async(Dispatchers.IO) {
-				permits.withPermit { listFolder(api, id) }.also { found.addAndGet(it.second.size) }
+				permits.withPermit {
+					try {
+						list(id)
+					} catch (err: ApiClientException) {
+						Timber.w(err, "Unable to list folder $id, trying again")
+						list(id)
+					}
+				}.also {
+					found.addAndGet(it.second.size)
+					searched.incrementAndGet()
+				}
 			}
 		}.awaitAll()
 
-		pending = results.flatMap { it.first }
+		pending = results.flatMap { it.first }.filter { known.add(it) }
 		results.forEach { (_, media) ->
 			media.forEach { (id, mediaType) ->
 				ids += id

@@ -6,6 +6,7 @@ import android.os.Looper
 import org.robolectric.RuntimeEnvironment
 import coil3.ImageLoader
 import coil3.annotation.ExperimentalCoilApi
+import coil3.decode.DataSource
 import coil3.disk.DiskCache
 import coil3.network.CacheStrategy
 import coil3.network.ConnectivityChecker
@@ -26,6 +27,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import okio.Buffer
 import okio.Path.Companion.toOkioPath
+import org.jellyfin.androidtv.ui.player.photo.photoPreloadRequest
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -138,5 +140,18 @@ class SavedPhotoTests {
 		val loader = loader()
 		waitFor { loader.loadWithRetry(request(), url) }.shouldBeInstanceOf<ErrorResult>()
 		requests shouldBe 2
+	}
+
+	@Test
+	fun keepsPhotosThatAreOnlyDownloaded() {
+		val loader = loader()
+		waitFor { loader.execute(photoPreloadRequest(context, url, inMemory = false)) }.shouldBeInstanceOf<SuccessResult>()
+		requests shouldBe 1
+		loader.memoryCache?.size shouldBe 0L
+
+		// Loading it into memory uses the downloaded copy
+		val result = waitFor { loader.execute(photoPreloadRequest(context, url, inMemory = true)) }
+		result.shouldBeInstanceOf<SuccessResult>().dataSource shouldBe DataSource.DISK
+		requests shouldBe 1
 	}
 }
