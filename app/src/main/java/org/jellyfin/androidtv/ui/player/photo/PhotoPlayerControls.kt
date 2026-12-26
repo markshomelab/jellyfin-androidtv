@@ -112,8 +112,9 @@ private fun PlayPauseButton(
 		onClick = onClick,
 		modifier = Modifier
 			.focusRequester(focusRequester)
-			.onVisibilityChanged {
-				focusRequester.requestFocus()
+			.onVisibilityChanged { visible ->
+				// Also called when the player closes, the focus then belongs to the next screen
+				if (visible) focusRequester.requestFocus()
 			}
 	) {
 		AnimatedContent(playing) { playing ->
