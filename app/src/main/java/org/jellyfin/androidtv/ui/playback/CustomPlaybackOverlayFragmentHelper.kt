@@ -4,8 +4,10 @@ import android.view.View
 import android.widget.Toast
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withStarted
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
@@ -13,7 +15,11 @@ import org.jellyfin.androidtv.data.model.DataRefreshService
 import org.jellyfin.androidtv.data.repository.ItemMutationRepository
 import org.jellyfin.androidtv.ui.GuideChannelHeader
 import org.jellyfin.androidtv.ui.asTimerInfoDto
+import org.jellyfin.androidtv.ui.browsing.BrowseGridFragment
+import org.jellyfin.androidtv.ui.browsing.findParentFolder
 import org.jellyfin.androidtv.ui.livetv.TvManager
+import org.jellyfin.androidtv.ui.player.photo.FolderOpeningNotice
+import org.jellyfin.androidtv.ui.player.photo.getFolderDestination
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.liveTvApi
 import org.jellyfin.sdk.api.client.extensions.userLibraryApi
@@ -23,6 +29,8 @@ import timber.log.Timber
 import java.time.Instant
 import java.util.UUID
 import kotlin.time.Duration
+
+private var openFolderJob: Job? = null
 
 fun CustomPlaybackOverlayFragment.toggleFavorite() {
 	val header = mSelectedProgramView as? GuideChannelHeader
@@ -191,6 +199,43 @@ fun CustomPlaybackOverlayFragment.recordProgram(program: BaseItemDto, isSeries: 
 				).show()
 			}
 		)
+	}
+}
+
+/**
+ * Open the folder that holds [item] in place of the player. The video keeps playing until the folder is known, so
+ * nothing is interrupted when the server can't tell.
+ */
+fun CustomPlaybackOverlayFragment.openContainingFolder(item: BaseItemDto) {
+	if (openFolderJob?.isActive == true) return
+
+	val api by inject<ApiClient>()
+	val context = requireContext().applicationContext
+	val owner = viewLifecycleOwner
+	var folderName: String? = null
+	FolderOpeningNotice.start(context) { folderName }
+
+	openFolderJob = owner.lifecycleScope.launch {
+		try {
+			val folder = findParentFolder(api, item.id, item.parentId)
+			folderName = folder.name
+			val destination = getFolderDestination(folder)
+
+			// Navigating while the app is in the background crashes, so wait until it is on screen
+			owner.lifecycle.withStarted {
+				val opened = leaveForFolder(destination)
+				// Only a new folder grid takes the notice away by itself
+				if (!opened || destination.fragment != BrowseGridFragment::class) FolderOpeningNotice.finished()
+			}
+		} catch (err: CancellationException) {
+			FolderOpeningNotice.finished()
+			throw err
+		} catch (err: Exception) {
+			FolderOpeningNotice.finished()
+			Timber.e(err, "Unable to open the folder of ${item.id}")
+			val reason = err.message ?: err.javaClass.simpleName
+			Toast.makeText(context, context.getString(R.string.msg_open_containing_folder_failed, reason), Toast.LENGTH_LONG).show()
+		}
 	}
 }
 

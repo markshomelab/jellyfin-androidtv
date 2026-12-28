@@ -51,12 +51,14 @@ import org.jellyfin.androidtv.ui.ObservableHorizontalScrollView;
 import org.jellyfin.androidtv.ui.ObservableScrollView;
 import org.jellyfin.androidtv.ui.ProgramGridCell;
 import org.jellyfin.androidtv.ui.ScrollViewListener;
+import org.jellyfin.androidtv.ui.browsing.ParentFolderKt;
 import org.jellyfin.androidtv.ui.itemhandling.ChapterItemInfoBaseRowItem;
 import org.jellyfin.androidtv.ui.itemhandling.ItemRowAdapter;
 import org.jellyfin.androidtv.ui.livetv.LiveTvGuide;
 import org.jellyfin.androidtv.ui.livetv.LiveTvGuideFragment;
 import org.jellyfin.androidtv.ui.livetv.LiveTvGuideFragmentHelperKt;
 import org.jellyfin.androidtv.ui.livetv.TvManager;
+import org.jellyfin.androidtv.ui.navigation.Destination;
 import org.jellyfin.androidtv.ui.navigation.Destinations;
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository;
 import org.jellyfin.androidtv.ui.playback.overlay.LeanbackOverlayFragment;
@@ -1320,6 +1322,25 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
         } else {
             navigationRepository.getValue().reset(Destinations.INSTANCE.getHome());
         }
+    }
+
+    /**
+     * Leave the player for a folder. The folder takes the place of the player, so back returns to the screen that
+     * started playback. Goes back instead when that screen already shows the folder.
+     *
+     * @return Whether the folder opens as a new screen
+     */
+    public boolean leaveForFolder(@NonNull Destination.Fragment folder) {
+        if (navigating) return false;
+
+        if (ParentFolderKt.isSameFolder(navigationRepository.getValue().getPreviousDestination(), folder)) {
+            closePlayer();
+            return false;
+        }
+
+        navigating = true;
+        navigationRepository.getValue().navigate(folder, true);
+        return true;
     }
 
     public void showNextUp(@NonNull UUID id) {
