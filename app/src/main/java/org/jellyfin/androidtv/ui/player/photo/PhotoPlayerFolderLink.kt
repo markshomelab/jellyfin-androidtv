@@ -52,7 +52,11 @@ suspend fun getContainingFolder(
  * The screen for [folder]. Library roots open like from the home screen, subfolders like from a library grid (ItemLauncher).
  */
 suspend fun getFolderDestination(folder: BaseItemDto): Destination.Fragment {
-	if (folder.isLibraryRoot) return ItemLauncherHelper.getUserViewDestination(folder)
+	when {
+		folder.isLibraryRoot -> return ItemLauncherHelper.getUserViewDestination(folder)
+		folder.type == BaseItemKind.SEASON -> return Destinations.folderBrowser(folder)
+		folder.type == BaseItemKind.SERIES -> return Destinations.itemDetails(folder.id)
+	}
 
 	val folderPreferencesId = folder.getFolderDisplayPreferencesId()
 	val openedFolder =

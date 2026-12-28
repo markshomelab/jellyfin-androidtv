@@ -36,6 +36,7 @@ import org.jellyfin.sdk.api.client.exception.ApiClientException
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.ItemFilter
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.MediaType
@@ -378,7 +379,8 @@ private suspend fun loadDetails(
 				runCatching {
 					val byId = api.itemsApi.getItems(
 						ids = batch,
-						fields = ItemRepository.itemFields,
+						// The parent ID is for the player's folder button
+						fields = ItemRepository.itemFields + ItemFields.PARENT_ID,
 						enableTotalRecordCount = false,
 					).content.items.associateBy { it.id }
 					batch.mapNotNull { byId[it] }

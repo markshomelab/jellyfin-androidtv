@@ -348,6 +348,10 @@ public class VideoManager {
         mExoPlayer.setPlayWhenReady(false);
     }
 
+    public void setMuted(boolean muted) {
+        if (mExoPlayer != null) mExoPlayer.setVolume(muted ? 0f : 1f);
+    }
+
     public void stopPlayback() {
         if (mExoPlayer != null) {
             mExoPlayer.stop();

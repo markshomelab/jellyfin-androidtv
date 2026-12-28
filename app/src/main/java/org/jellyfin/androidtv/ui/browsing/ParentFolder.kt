@@ -94,10 +94,15 @@ private val Destination.Fragment.folderId
 	get() = arguments.getString(Extras.Folder)?.let { Json.decodeFromString<BaseItemDto>(it).id }
 
 /**
- * Ask the server for the folder that holds the folder with [folderId].
+ * Ask the server for the folder that holds the folder or video with [itemId]. Pass [knownParentId] when the item came
+ * with it, that saves a request.
  */
-private suspend fun findParentFolder(api: ApiClient, folderId: UUID): BaseItemDto = withContext(Dispatchers.IO) {
-	val parentId = getFolderSummary(api, folderId)?.parentId
+suspend fun findParentFolder(
+	api: ApiClient,
+	itemId: UUID,
+	knownParentId: UUID? = null,
+): BaseItemDto = withContext(Dispatchers.IO) {
+	val parentId = knownParentId ?: getFolderSummary(api, itemId)?.parentId
 	val grandparentId = parentId?.let { getFolderSummary(api, it) }?.parentId
 	val grandparent = grandparentId?.let { getFolderSummary(api, it) }
 
@@ -106,11 +111,11 @@ private suspend fun findParentFolder(api: ApiClient, folderId: UUID): BaseItemDt
 	} else {
 		// The folders at the top of the server are the ones on its disk, not the libraries that show them. Only this
 		// request translates them. It describes every folder up to the library, which is slow for deeper folders.
-		api.libraryApi.getAncestors(itemId = folderId).content.firstOrNull() ?: error("The server did not return a folder")
+		api.libraryApi.getAncestors(itemId = itemId).content.firstOrNull() ?: error("The server did not return a folder")
 	}
 }
 
-/** The folder with [id] without the details that take the server long to count. */
+/** The item with [id] without the details that take the server long to count. */
 private suspend fun getFolderSummary(api: ApiClient, id: UUID) = api.itemsApi.getItems(
 	ids = listOf(id),
 	fields = setOf(ItemFields.PARENT_ID),
