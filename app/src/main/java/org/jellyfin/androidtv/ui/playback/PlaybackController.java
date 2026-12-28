@@ -115,6 +115,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     private long mSeekPosition = -1;
     private boolean wasSeeking = false;
     private boolean finishedInitialSeek = false;
+    private boolean pauseAfterStart = false;
 
     private LocalDateTime mCurrentProgramEnd = null;
     private LocalDateTime mCurrentProgramStart = null;
@@ -403,6 +404,21 @@ public class PlaybackController implements PlaybackControllerNotifiable {
 
     public void play(long position) {
         play(position, null);
+    }
+
+    /**
+     * Start at the given position and pause there. The player can only seek once it is playing, so it does that without sound.
+     */
+    public void playPaused(long position) {
+        pauseAfterStart = true;
+        if (mVideoManager != null) mVideoManager.setMuted(true);
+        play(position);
+    }
+
+    private void cancelPauseAfterStart() {
+        if (!pauseAfterStart) return;
+        pauseAfterStart = false;
+        if (mVideoManager != null) mVideoManager.setMuted(false);
     }
 
     protected void play(long position, @Nullable Integer forcedSubtitleIndex) {
@@ -851,6 +867,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         }
         mPlaybackState = PlaybackState.PAUSED;
         if (hasInitializedVideoManager()) mVideoManager.pause();
+        cancelPauseAfterStart();
         if (mFragment != null) {
             mFragment.setFadingEnabled(false);
             mFragment.setPlayPauseActionState(0);
@@ -933,6 +950,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         if (mCurrentIndex < mItems.size() - 1) {
             stop();
             resetPlayerErrors();
+            cancelPauseAfterStart();
             mCurrentIndex++;
             videoQueueManager.getValue().setCurrentMediaPosition(mCurrentIndex);
             Timber.i("Moving to index: %d out of %d total items.", mCurrentIndex, mItems.size());
@@ -946,6 +964,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         if (mCurrentIndex > 0 && mItems.size() > 0) {
             stop();
             resetPlayerErrors();
+            cancelPauseAfterStart();
             mCurrentIndex--;
             videoQueueManager.getValue().setCurrentMediaPosition(mCurrentIndex);
             Timber.i("Moving to index: %d out of %d total items.", mCurrentIndex, mItems.size());
@@ -1310,6 +1329,9 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         }
         if (mFragment != null)
             mFragment.setCurrentTime(mCurrentPosition);
+
+        // The start position is reached
+        if (pauseAfterStart && finishedInitialSeek && isPlaying()) pause();
     }
 
     public long getDuration() {

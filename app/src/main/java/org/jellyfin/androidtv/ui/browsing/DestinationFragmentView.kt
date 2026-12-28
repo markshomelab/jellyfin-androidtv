@@ -40,11 +40,17 @@ private class HistoryEntry(
 			name = Class.forName(parcel.readString()!!) as Class<out Fragment>,
 			arguments = parcel.readBundle(this::class.java.classLoader)!!,
 			fragment = null,
-			savedState = ParcelCompat.readParcelable(parcel, this::class.java.classLoader, Fragment.SavedState::class.java)!!,
+			savedState = ParcelCompat.readParcelable(parcel, this::class.java.classLoader, Fragment.SavedState::class.java),
 		)
 
 		override fun newArray(size: Int): Array<HistoryEntry?> = arrayOfNulls(size)
 	}
+}
+
+/** A screen that can't be kept while another one is on top of it. */
+interface RebuiltOnReturn {
+	/** The arguments to build this screen again with when going back to it, or null to keep the screen. */
+	val returnArguments: Bundle?
 }
 
 class DestinationFragmentView @JvmOverloads constructor(
@@ -88,7 +94,7 @@ class DestinationFragmentView @JvmOverloads constructor(
 			history[history.size - 1] = entry
 		} else {
 			// Add to the end of the history
-			saveCurrentFragmentState()
+			if (!removeRebuiltFragment(transaction)) saveCurrentFragmentState()
 			history.push(entry)
 		}
 
@@ -113,6 +119,17 @@ class DestinationFragmentView @JvmOverloads constructor(
 		val entry = history.last()
 		activateHistoryEntry(entry, transaction)
 
+		return true
+	}
+
+	/** Remove the current fragment when it wants to be built again on return. */
+	private fun removeRebuiltFragment(transaction: FragmentTransaction): Boolean {
+		val fragment = fragmentManager.findFragmentByTag(FRAGMENT_TAG_CONTENT) ?: return false
+		val arguments = (fragment as? RebuiltOnReturn)?.returnArguments ?: return false
+		if (history.isEmpty()) return false
+
+		transaction.remove(fragment)
+		history[history.size - 1] = HistoryEntry(fragment.javaClass, arguments)
 		return true
 	}
 

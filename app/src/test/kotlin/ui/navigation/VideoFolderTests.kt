@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verifyOrder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
 import org.jellyfin.androidtv.auth.repository.SessionRepository
@@ -28,6 +29,8 @@ import org.jellyfin.androidtv.ui.browsing.MainActivity
 import org.jellyfin.androidtv.ui.playback.CustomPlaybackOverlayFragment
 import org.jellyfin.androidtv.ui.playback.PlaybackControllerContainer
 import org.jellyfin.androidtv.ui.playback.PlaybackLauncher
+import org.jellyfin.androidtv.ui.playback.VideoManager
+import org.jellyfin.androidtv.ui.playback.VideoQueueManager
 import org.jellyfin.sdk.Jellyfin
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.HttpClientOptions
@@ -41,7 +44,12 @@ import org.jellyfin.sdk.model.api.BaseItemDtoQueryResult
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.CollectionType
 import org.jellyfin.sdk.model.api.DisplayPreferencesDto
+import org.jellyfin.sdk.model.api.MediaProtocol
+import org.jellyfin.sdk.model.api.MediaSourceInfo
+import org.jellyfin.sdk.model.api.MediaSourceType
+import org.jellyfin.sdk.model.api.MediaStreamProtocol
 import org.jellyfin.sdk.model.api.MediaType
+import org.jellyfin.sdk.model.api.PlaybackInfoResponse
 import org.jellyfin.sdk.model.api.ScrollDirection
 import org.jellyfin.sdk.model.api.SortOrder
 import org.jellyfin.sdk.model.api.UserDto
@@ -74,6 +82,13 @@ class VideoFolderTests {
 	private val videos = List(20) { video("Video $it", subfolder) }
 	private val libraryVideo = video("Video without a folder", diskFolder)
 	private var failing = false
+	private val mediaSource = MediaSourceInfo(
+		protocol = MediaProtocol.FILE, id = "source", type = MediaSourceType.DEFAULT, container = "mp4", runTimeTicks = 6_000_000_000, isRemote = false,
+		readAtNativeFramerate = false, ignoreDts = false, ignoreIndex = false, genPtsInput = false, supportsTranscoding = false,
+		supportsDirectStream = false, supportsDirectPlay = true, isInfiniteStream = false, requiresOpening = false, requiresClosing = false,
+		requiresLooping = false, supportsProbing = false, transcodingSubProtocol = MediaStreamProtocol.HTTP, hasSegments = false, mediaStreams = emptyList(),
+	)
+	private var playable = false
 
 	private fun video(name: String, parent: BaseItemDto) =
 		BaseItemDto(id = UUID.randomUUID(), type = BaseItemKind.VIDEO, mediaType = MediaType.VIDEO, name = name, parentId = parent.id, primaryImageAspectRatio = 1.5)
@@ -102,6 +117,7 @@ class VideoFolderTests {
 					DisplayPreferencesDto(id = "x", rememberIndexing = false, primaryImageHeight = 0, primaryImageWidth = 0, customPrefs = emptyMap(), scrollDirection = ScrollDirection.HORIZONTAL, showBackdrop = false, rememberSorting = false, sortOrder = SortOrder.ASCENDING, showSidebar = false)
 				)
 				pathTemplate == "/Items/{itemId}" -> Json.encodeToString(all.first { it.id.toString() == pathParameters["itemId"].toString() })
+				playable && pathTemplate == "/Items/{itemId}/PlaybackInfo" -> Json.encodeToString(PlaybackInfoResponse(mediaSources = listOf(mediaSource)))
 				pathTemplate == "/Items/{itemId}/Ancestors" -> Json.encodeToString(listOf(library))
 				pathTemplate == "/Items" && !ids.isNullOrEmpty() -> all.filter { item -> ids.any { it.toString() == item.id.toString() } }.let {
 					Json.encodeToString(BaseItemDtoQueryResult(items = it, totalRecordCount = it.size, startIndex = 0))
@@ -156,8 +172,10 @@ class VideoFolderTests {
 
 	private val screen get() = activity.supportFragmentManager.fragments.single { it.view != null }
 
-	private fun play(vararg items: BaseItemDto) {
-		KoinPlatform.getKoin().get<PlaybackLauncher>().launch(activity, items.toList())
+	private val controller get() = requireNotNull(KoinPlatform.getKoin().get<PlaybackControllerContainer>().playbackController)
+
+	private fun play(vararg items: BaseItemDto, position: Int = 0, itemsPosition: Int = 0) {
+		KoinPlatform.getKoin().get<PlaybackLauncher>().launch(activity, items.toList(), position, itemsPosition = itemsPosition)
 		idle()
 		(screen is CustomPlaybackOverlayFragment) shouldBe true
 	}
@@ -183,29 +201,87 @@ class VideoFolderTests {
 		KoinPlatform.getKoin().get<PlaybackControllerContainer>().playbackController?.hasFragment() shouldBe false
 	}
 
+	/** Check that the player is back, with [items] in its queue and [item] ready at [position]. */
+	private fun shouldShowPlayer(items: List<BaseItemDto>, item: BaseItemDto, position: Long) {
+		(screen is CustomPlaybackOverlayFragment) shouldBe true
+		KoinPlatform.getKoin().get<VideoQueueManager>().getCurrentVideoQueue().map { it.id } shouldBe items.map { it.id }
+		controller.currentlyPlayingItem.id shouldBe item.id
+		controller.currentPosition shouldBe position
+	}
+
 	@Test
-	fun `folder of a video in a shuffled queue`() {
+	fun `back to a video in a shuffled queue`() {
+		val queue = listOf(videos[3], videos[1], videos[2])
 		open(Destinations.libraryBrowser(folder, null))
-		play(videos[3], videos[1], videos[2])
+		play(*queue.toTypedArray(), position = 5_000, itemsPosition = 1)
 		pressFolderButton()
 		shouldShowFolder(subfolder)
 
-		// Back skips the player and returns to the folder that was shuffled
+		// Another video played from the folder must not replace the queue
+		play(videos[7])
+		press(KEYCODE_BACK)
+		shouldShowFolder(subfolder)
+
+		press(KEYCODE_BACK)
+		shouldShowPlayer(queue, videos[1], 5_000)
+
+		// The folder button works again after returning
+		pressFolderButton()
+		shouldShowFolder(subfolder)
+		press(KEYCODE_BACK)
+		shouldShowPlayer(queue, videos[1], 5_000)
+
 		press(KEYCODE_BACK)
 		shouldShowFolder(folder)
 	}
 
 	@Test
-	fun `folder that playback was started from`() {
+	fun `video pauses at the position where it was left`() {
 		open(Destinations.libraryBrowser(folder, null))
-		open(Destinations.libraryBrowser(subfolder, null))
 		play(videos[0])
-		pressFolderButton()
-		shouldShowFolder(subfolder)
+		controller.stop()
 
-		// It went back instead of opening the folder a second time
-		press(KEYCODE_BACK)
-		shouldShowFolder(folder)
+		var playing = false
+		var position = 0L
+		val manager = mockk<VideoManager>(relaxed = true) {
+			every { isInitialized } returns true
+			every { isSeekable } returns true
+			every { duration } returns 600_000
+			every { isPlaying } answers { playing }
+			every { currentPosition } answers { position }
+			every { start() } answers { playing = true }
+			every { play() } answers { playing = true }
+			every { pause() } answers { playing = false }
+			every { seekTo(any()) } answers { firstArg<Long>().also { position = it } }
+		}
+		manager.mExoPlayer = mockk(relaxed = true)
+		controller.init(manager, screen as CustomPlaybackOverlayFragment)
+		playable = true
+		controller.playPaused(90_000)
+		idle()
+		playing shouldBe true
+
+		controller.onPrepared()
+		controller.onProgress()
+		idle()
+		// It must not pause before it is at the right position
+		playing shouldBe true
+		position shouldBe 90_000
+		controller.onProgress()
+		playing shouldBe false
+		controller.isPaused shouldBe true
+		controller.currentPosition shouldBe 90_000
+		verifyOrder {
+			manager.setMuted(true)
+			manager.start()
+			manager.setMuted(false)
+		}
+
+		// Continuing doesn't pause again
+		controller.playPause()
+		controller.onPrepared()
+		controller.onProgress()
+		playing shouldBe true
 	}
 
 	@Test

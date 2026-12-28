@@ -67,7 +67,7 @@ fun Fragment.openParentFolder(folder: BaseItemDto) {
 
 			// Navigating while the app is in the background crashes, so wait until it is on screen
 			owner.lifecycle.withStarted {
-				if (navigationRepository.previousDestination.isSameFolder(destination)) {
+				if (navigationRepository.previousDestination?.isSameFolder(destination) == true) {
 					FolderOpeningNotice.finished()
 					navigationRepository.goBack()
 				} else {
@@ -87,8 +87,8 @@ fun Fragment.openParentFolder(folder: BaseItemDto) {
 }
 
 /** Whether both screens show the same folder in the same way. */
-fun Destination.Fragment?.isSameFolder(other: Destination.Fragment) =
-	this != null && fragment == other.fragment && folderId != null && folderId == other.folderId
+private fun Destination.Fragment.isSameFolder(other: Destination.Fragment) =
+	fragment == other.fragment && folderId != null && folderId == other.folderId
 
 private val Destination.Fragment.folderId
 	get() = arguments.getString(Extras.Folder)?.let { Json.decodeFromString<BaseItemDto>(it).id }

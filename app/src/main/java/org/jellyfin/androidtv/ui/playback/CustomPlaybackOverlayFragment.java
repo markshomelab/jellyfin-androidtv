@@ -51,7 +51,7 @@ import org.jellyfin.androidtv.ui.ObservableHorizontalScrollView;
 import org.jellyfin.androidtv.ui.ObservableScrollView;
 import org.jellyfin.androidtv.ui.ProgramGridCell;
 import org.jellyfin.androidtv.ui.ScrollViewListener;
-import org.jellyfin.androidtv.ui.browsing.ParentFolderKt;
+import org.jellyfin.androidtv.ui.browsing.RebuiltOnReturn;
 import org.jellyfin.androidtv.ui.itemhandling.ChapterItemInfoBaseRowItem;
 import org.jellyfin.androidtv.ui.itemhandling.ItemRowAdapter;
 import org.jellyfin.androidtv.ui.livetv.LiveTvGuide;
@@ -87,7 +87,9 @@ import java.util.UUID;
 import kotlin.Lazy;
 import timber.log.Timber;
 
-public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGuide, View.OnKeyListener {
+public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGuide, View.OnKeyListener, RebuiltOnReturn {
+    private static final String ARGUMENT_SAVED_QUEUE = "SavedQueue";
+
     protected VlcPlayerInterfaceBinding binding;
     private OverlayTvGuideBinding tvGuideBinding;
 
@@ -126,6 +128,7 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
     private boolean mIsVisible = false;
     private boolean mPopupPanelVisible = false;
     private boolean navigating = false;
+    private Bundle returnArguments = null;
 
     protected LeanbackOverlayFragment leanbackOverlayFragment;
 
@@ -155,6 +158,10 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
         }
 
         requireActivity().setVolumeControlStream(AudioManager.STREAM_MUSIC);
+
+        // Returning to a player that was left for a folder: another queue may have been played since
+        String savedQueue = requireArguments().getString(ARGUMENT_SAVED_QUEUE);
+        if (savedQueue != null) videoQueueManager.getValue().restoreQueue(savedQueue);
 
         mItemsToPlay = videoQueueManager.getValue().getCurrentVideoQueue();
         if (mItemsToPlay == null || mItemsToPlay.isEmpty()) return;
@@ -298,7 +305,9 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
         int startPos = getArguments().getInt("Position", 0);
 
         // start playing
-        playbackControllerContainer.getValue().getPlaybackController().play(startPos);
+        PlaybackController playbackController = playbackControllerContainer.getValue().getPlaybackController();
+        if (getArguments().containsKey(ARGUMENT_SAVED_QUEUE)) playbackController.playPaused(startPos);
+        else playbackController.play(startPos);
         leanbackOverlayFragment.updatePlayState();
 
         // Set initial skip overlay state
@@ -1325,22 +1334,27 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
     }
 
     /**
-     * Leave the player for a folder. The folder takes the place of the player, so back returns to the screen that
-     * started playback. Goes back instead when that screen already shows the folder.
+     * Leave the player for a folder. Back returns to a new player that continues with the same queue, paused at the
+     * current position.
      *
-     * @return Whether the folder opens as a new screen
+     * @return Whether the folder opens
      */
     public boolean leaveForFolder(@NonNull Destination.Fragment folder) {
-        if (navigating) return false;
-
-        if (ParentFolderKt.isSameFolder(navigationRepository.getValue().getPreviousDestination(), folder)) {
-            closePlayer();
-            return false;
-        }
-
+        PlaybackController playbackController = playbackControllerContainer.getValue().getPlaybackController();
+        if (navigating || playbackController == null) return false;
         navigating = true;
-        navigationRepository.getValue().navigate(folder, true);
+
+        returnArguments = new Bundle();
+        returnArguments.putInt("Position", (int) playbackController.getCurrentPosition());
+        returnArguments.putString(ARGUMENT_SAVED_QUEUE, videoQueueManager.getValue().saveQueue());
+        navigationRepository.getValue().navigate(folder);
         return true;
+    }
+
+    @Nullable
+    @Override
+    public Bundle getReturnArguments() {
+        return returnArguments;
     }
 
     public void showNextUp(@NonNull UUID id) {

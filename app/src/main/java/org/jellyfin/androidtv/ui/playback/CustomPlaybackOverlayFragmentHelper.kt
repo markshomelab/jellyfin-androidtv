@@ -203,7 +203,7 @@ fun CustomPlaybackOverlayFragment.recordProgram(program: BaseItemDto, isSeries: 
 }
 
 /**
- * Open the folder that holds [item] in place of the player. The video keeps playing until the folder is known, so
+ * Open the folder that holds [item]. The video keeps playing until the folder is known, so
  * nothing is interrupted when the server can't tell.
  */
 fun CustomPlaybackOverlayFragment.openContainingFolder(item: BaseItemDto) {
